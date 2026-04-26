@@ -86,7 +86,7 @@ const WelcomeScreen = () => {
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
       
       <ImageBackground
-        source={require('../../assets/welcome-bg.png')}
+        source={require('../../assets/welcome-bg.jpg')}
         style={styles.backgroundImage}
         resizeMode="cover"
       >
