@@ -4,15 +4,15 @@
     "slug": "ava-app",
     "scheme": "ava-app",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/7f5dadc7-8a60-4a23-8807-b6eb7ded3218"
+    },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
-    "newArchEnabled": true,
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#111111"
-    },
+    "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.gauravtnwr.nexus",
@@ -26,7 +26,7 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#111111"
       },
-      "edgeToEdgeEnabled": true,
+      "softwareKeyboardLayoutMode": "pan",
       "permissions": [
         "android.permission.RECORD_AUDIO"
       ]
@@ -34,6 +34,7 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
+    "owner": "gauravtnwr001",
     "plugins": [
       "expo-web-browser",
       "expo-font",
@@ -43,11 +44,20 @@
           "photosPermission": "The app accesses your photos to let you share them with your friends.",
           "cameraPermission": "The app accesses your camera to let you take photos for your profile."
         }
-      ]
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#111111"
+        }
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {
-        "projectId": "08f8a4d2-d1cb-4f2b-960a-bc2110f7b85e"
+        "projectId": "7f5dadc7-8a60-4a23-8807-b6eb7ded3218"
       }
     }
   }

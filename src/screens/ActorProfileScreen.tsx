@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   Dimensions,
   Animated,
-  ImageBackground,
 } from 'react-native';
 import ThemeText from '../components/ThemeText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,6 +36,7 @@ const ActorProfileScreen = () => {
 
   const [activeTab, setActiveTab] = useState<'filmography' | 'biography'>('filmography');
   const [isBioExpanded, setIsBioExpanded] = useState(false);
+  const [showAllGallery, setShowAllGallery] = useState(false);
   const tabIndicatorAnim = useRef(new Animated.Value(0)).current;
 
   const { data: detail, loading: detailLoading, error: detailError } = usePersonDetail(actorId);
@@ -111,13 +111,15 @@ const ActorProfileScreen = () => {
     <View style={styles.container}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
         {/* Header Section */}
-        <ImageBackground 
-          source={{ uri: actorImage || avatarUrl(detail?.profile_path) || 'https://via.placeholder.com/600x900?text=Actor' }} 
-          style={[styles.headerBackground, { height: width * 1.1 }]}
-          blurRadius={3}
-        >
+        <View style={[styles.headerBackground, { height: width * 1.1, overflow: 'hidden' }]}>
+          <Image
+            source={{ uri: actorImage || avatarUrl(detail?.profile_path) || 'https://via.placeholder.com/600x900?text=Actor' }}
+            style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]}
+            blurRadius={3}
+            resizeMode="cover"
+          />
           <LinearGradient
-            colors={['rgba(15,17,22,0.4)', 'rgba(15,17,22,0.95)', '#0F1116']}
+            colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0.92)', '#000000']}
             style={StyleSheet.absoluteFill}
           />
           
@@ -160,7 +162,7 @@ const ActorProfileScreen = () => {
               </TouchableOpacity>
             </View>
           </View>
-        </ImageBackground>
+        </View>
 
         {/* Tab System */}
         <View style={styles.tabContainer}>
@@ -221,20 +223,34 @@ const ActorProfileScreen = () => {
 
             <View style={styles.galleryHeader}>
               <ThemeText style={styles.galleryTitle}>Gallery</ThemeText>
-              <TouchableOpacity>
-                <ThemeText style={styles.seeAllText}>See all</ThemeText>
-              </TouchableOpacity>
+              {gallery.length > 0 && (
+                <TouchableOpacity onPress={() => setShowAllGallery((prev) => !prev)} activeOpacity={0.8}>
+                  <ThemeText style={styles.seeAllText}>{showAllGallery ? 'Show less' : 'See all'}</ThemeText>
+                </TouchableOpacity>
+              )}
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.galleryList}>
-              {gallery.map((img: any, index: number) => (
-                <Image 
-                  key={index} 
-                  source={{ uri: avatarUrl(img.file_path) || 'https://via.placeholder.com/300?text=Image' }} 
-                  style={styles.galleryItem} 
-                />
-              ))}
-            </ScrollView>
+            {showAllGallery ? (
+              <View style={styles.galleryGridAll}>
+                {gallery.map((img: any, index: number) => (
+                  <Image
+                    key={index}
+                    source={{ uri: avatarUrl(img.file_path) || 'https://via.placeholder.com/300?text=Image' }}
+                    style={styles.galleryGridAllItem}
+                  />
+                ))}
+              </View>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.galleryList}>
+                {gallery.map((img: any, index: number) => (
+                  <Image 
+                    key={index} 
+                    source={{ uri: avatarUrl(img.file_path) || 'https://via.placeholder.com/300?text=Image' }} 
+                    style={styles.galleryItem} 
+                  />
+                ))}
+              </ScrollView>
+            )}
           </View>
         )}
       </ScrollView>
@@ -243,7 +259,7 @@ const ActorProfileScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0F1116' },
+  container: { flex: 1, backgroundColor: '#000000' },
   headerBackground: {
     width: width,
     justifyContent: 'flex-end',
@@ -469,6 +485,17 @@ const styles = StyleSheet.create({
     height: 200,
     borderRadius: 16,
     marginRight: 12,
+  },
+  galleryGridAll: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  galleryGridAllItem: {
+    width: (width - 60) / 3,
+    height: 150,
+    borderRadius: 12,
+    backgroundColor: '#1A1C22',
   },
 });
 

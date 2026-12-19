@@ -30,7 +30,7 @@ import {
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
 import { useMovieDetail, useCredits, useVideos, useMovieImages } from '../hooks/useTMDB';
-import { posterUrl, avatarUrl, releaseYear, formatRating, backdropUrl } from '../services/tmdb';
+import { posterUrl, avatarUrl, releaseYear, formatRating, backdropUrl, pickMovieLogoUrl } from '../services/tmdb';
 import YoutubePlayer from 'react-native-youtube-iframe';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -46,11 +46,12 @@ const TrailerScreen = () => {
   const [liked, setLiked] = useState(false);
 
   const movieId: number = route.params?.movieId ?? route.params?.movie?.id;
+  const mediaType = 'movie';
 
-  const { data: detail, loading: detailLoading } = useMovieDetail(movieId);
-  const { data: credits } = useCredits(movieId);
-  const { data: videos } = useVideos(movieId);
-  const { data: images } = useMovieImages(movieId);
+  const { data: detail, loading: detailLoading } = useMovieDetail(movieId, mediaType);
+  const { data: credits } = useCredits(movieId, mediaType);
+  const { data: videos } = useVideos(movieId, mediaType);
+  const { data: images } = useMovieImages(movieId, mediaType);
 
   const trailer = videos?.results?.find(
     (v) => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser')
@@ -58,6 +59,7 @@ const TrailerScreen = () => {
 
   const topCast = credits?.cast?.slice(0, 12) ?? [];
   const galleryImages = images?.backdrops?.slice(0, 12) ?? [];
+  const movieLogoUrl = pickMovieLogoUrl(images);
 
   const title       = detail?.title ?? route.params?.movie?.title ?? 'Trailer';
   const synopsis    = detail?.overview ?? '';
@@ -68,12 +70,13 @@ const TrailerScreen = () => {
   const handleShare = async () => {
     try {
       const shareUrl = `https://www.themoviedb.org/movie/${movieId}`;
-      const shareMessage = `Check out the trailer for "${title}" on Cinematic Nexus!\n\nWatch here: ${shareUrl}`;
+      const appDownloadUrl = 'https://github.com/Gaurav1000m/Ava-Cinema/releases';
+      const shareMessage = `Check out the trailer for "${title}" on AVA Cinema!\n\nWatch here: ${shareUrl}\nDownload AVA App: ${appDownloadUrl}`;
       
       await Share.share({
         title: title,
         message: shareMessage,
-        url: shareUrl,
+        url: appDownloadUrl,
       });
     } catch (error: any) {
       Alert.alert('Share Error', error.message);
@@ -90,7 +93,7 @@ const TrailerScreen = () => {
             
             <ThemeText style={[styles.sectionHeader, { marginTop: 25 }]}>Genres</ThemeText>
             <View style={styles.genreContainer}>
-              {genres.map((g, i) => (
+              {genres.map((g: string, i: number) => (
                 <View key={i} style={styles.genreBadge}>
                   <ThemeText style={styles.genreText}>{g}</ThemeText>
                 </View>
@@ -195,14 +198,27 @@ const TrailerScreen = () => {
           <Animated.View entering={FadeInUp.delay(100).springify()} style={styles.videoContainer}>
             {trailer ? (
               <View style={styles.playerWrapper}>
-                <YoutubePlayer
-                  height={(width - 40) * 9 / 16}
-                  play={true}
-                  videoId={trailer.key}
-                  webViewProps={{
-                    allowsFullscreenVideo: true,
-                  }}
-                />
+                {Platform.OS === 'web' ? (
+                  React.createElement('iframe', {
+                    src: `https://www.youtube.com/embed/${trailer.key}?autoplay=1&rel=0`,
+                    style: {
+                      width: '100%',
+                      height: Math.min((width - 40) * 9 / 16, 520),
+                      border: 'none',
+                    },
+                    allowFullScreen: true,
+                    allow: 'autoplay; encrypted-media; picture-in-picture',
+                  })
+                ) : (
+                  <YoutubePlayer
+                    height={(width - 40) * 9 / 16}
+                    play={true}
+                    videoId={trailer.key}
+                    webViewProps={{
+                      allowsFullscreenVideo: true,
+                    }}
+                  />
+                )}
               </View>
             ) : (
               <View style={styles.noTrailer}>
@@ -221,7 +237,17 @@ const TrailerScreen = () => {
           {/* Movie Meta Information */}
           <View style={styles.infoSection}>
              <Animated.View entering={FadeInDown.delay(200).springify()}>
-                <ThemeText style={styles.movieTitle}>{title}</ThemeText>
+                {movieLogoUrl ? (
+                  <View style={styles.movieLogoWrap}>
+                    <Image
+                      source={{ uri: movieLogoUrl }}
+                      style={styles.movieLogoImg}
+                      resizeMode="contain"
+                    />
+                  </View>
+                ) : (
+                  <ThemeText style={styles.movieTitle}>{title}</ThemeText>
+                )}
                 
                 <View style={styles.metaBadgeRow}>
                    <View style={styles.premiumBadge}>
@@ -352,6 +378,17 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     marginBottom: 15,
     letterSpacing: -0.5,
+  },
+  movieLogoWrap: {
+    height: 68,
+    width: '100%',
+    marginBottom: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  movieLogoImg: {
+    width: '78%',
+    height: '100%',
   },
   metaBadgeRow: {
     flexDirection: 'row',

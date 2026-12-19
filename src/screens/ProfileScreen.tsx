@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   View, 
   StyleSheet, 
@@ -13,60 +13,225 @@ import {
   Linking,
   TextInput,
   Switch,
-  ActivityIndicator
+  ActivityIndicator,
+  Animated as RNAnimated,
+  PanResponder,
+  Easing
 } from 'react-native';
 import { 
   User, 
   Shield, 
-  Bell, 
   Smartphone, 
   History, 
   Headset, 
-  LogOut, 
+  ChevronLeft,
   ChevronRight,
   Crown,
   Play,
-  Clock,
   Heart,
   Settings,
   Zap,
   Info,
-  CreditCard,
-  Gift,
-  Camera,
-  Mail,
   ShieldCheck,
+  ArrowUpCircle,
   Globe,
   Search,
   CheckCircle2,
   Code2,
-  Coffee,
+  Send,
+  ArrowUpRight,
+  RefreshCcw,
 } from 'lucide-react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useWatchlist } from '../context/WatchlistContext';
 import { useLanguage, LANGUAGES } from '../context/LanguageContext';
 import { posterUrl } from '../services/tmdb';
+import { getRealTimeCacheStats, clearAllAppCache, AppCacheStats } from '../utils/cache';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ThemeText from '../components/ThemeText';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import ProfileCard from '../components/ProfileCard';
+import { APP_VERSION, checkAppUpdates, AppUpdateInfo } from '../services/appUpdate';
+import AppUpdateModal from '../components/AppUpdateModal';
+import BorderGlow from '../components/BorderGlow';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import * as ImagePicker from 'expo-image-picker';
 import Animated, { FadeIn, FadeInDown, Layout as ReanimatedLayout } from 'react-native-reanimated';
 
-const { width } = Dimensions.get('window');
+const { width, height } = Dimensions.get('window');
 
 // Move configurations inside the component to use translations
 
 const ProfileScreen = () => {
   const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
-  const { user, signOut, updateProfile } = useAuth();
-  const { watchlist, history, watchedIds, clearHistory } = useWatchlist();
+  const { user, updateProfile } = useAuth();
+  const { watchlist, history, watchedIds, clearHistory, refreshLibrary } = useWatchlist();
   const { language, setLanguage, t } = useLanguage();
   const [activeSection, setActiveSection] = useState<string | null>(null);
+  const [languageQuery, setLanguageQuery] = useState('');
+  const [cacheStats, setCacheStats] = useState<AppCacheStats>({
+    totalBytes: 0,
+    itemCount: 0,
+    formattedSize: '0 KB',
+  });
+  const [lastCleanupMsg, setLastCleanupMsg] = useState<string | null>(null);
+  const [devPopupVisible, setDevPopupVisible] = useState(false);
+
+  const slideAnim = useRef(new RNAnimated.Value(height)).current;
+  const backdropAnim = useRef(new RNAnimated.Value(0)).current;
+  const popupScale = useRef(new RNAnimated.Value(0.88)).current;
+  const popupOpacity = useRef(new RNAnimated.Value(0)).current;
+  const scrollOffsetRef = useRef(0);
+
+  const refreshCacheStats = async () => {
+    const stats = await getRealTimeCacheStats();
+    setCacheStats(stats);
+  };
+
+  useFocusEffect(
+    React.useCallback(() => {
+      refreshCacheStats();
+      refreshLibrary();
+    }, [refreshLibrary])
+  );
+
+  const openDevPopup = () => {
+    setDevPopupVisible(true);
+    popupScale.setValue(0.88);
+    popupOpacity.setValue(0);
+    RNAnimated.parallel([
+      RNAnimated.spring(popupScale, {
+        toValue: 1,
+        damping: 20,
+        stiffness: 260,
+        useNativeDriver: true,
+      }),
+      RNAnimated.timing(popupOpacity, {
+        toValue: 1,
+        duration: 180,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  };
+
+  const closeDevPopup = () => {
+    RNAnimated.parallel([
+      RNAnimated.timing(popupScale, {
+        toValue: 0.9,
+        duration: 150,
+        useNativeDriver: true,
+      }),
+      RNAnimated.timing(popupOpacity, {
+        toValue: 0,
+        duration: 150,
+        useNativeDriver: true,
+      }),
+    ]).start(() => setDevPopupVisible(false));
+  };
+
+  const openSection = (sectionId: string) => {
+    if (sectionId === 'developer' || sectionId === 'about') {
+      openDevPopup();
+      return;
+    }
+    if (sectionId === 'settings') {
+      setLastCleanupMsg(null);
+      refreshCacheStats();
+    }
+    scrollOffsetRef.current = 0;
+    setActiveSection(sectionId);
+    slideAnim.setValue(height * 0.85);
+    backdropAnim.setValue(0);
+    RNAnimated.parallel([
+      RNAnimated.spring(slideAnim, {
+        toValue: 0,
+        damping: 24,
+        stiffness: 220,
+        mass: 0.9,
+        useNativeDriver: true,
+      }),
+      RNAnimated.timing(backdropAnim, {
+        toValue: 1,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  };
+
+  const closeSheet = (afterClose?: () => void) => {
+    RNAnimated.parallel([
+      RNAnimated.timing(slideAnim, {
+        toValue: height,
+        duration: 230,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      RNAnimated.timing(backdropAnim, {
+        toValue: 0,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setActiveSection(null);
+      if (afterClose) afterClose();
+    });
+  };
+
+  const handleSheetPanMove = (_: any, gs: any) => {
+    const nextY = gs.dy < 0 ? gs.dy * 0.2 : gs.dy;
+    slideAnim.setValue(nextY);
+    if (gs.dy > 0) {
+      const progress = Math.max(0, 1 - gs.dy / (height * 0.45));
+      backdropAnim.setValue(progress);
+    }
+  };
+
+  const handleSheetPanRelease = (_: any, gs: any) => {
+    if (gs.dy > 75 || gs.vy > 0.45) {
+      closeSheet();
+    } else {
+      RNAnimated.parallel([
+        RNAnimated.spring(slideAnim, {
+          toValue: 0,
+          damping: 22,
+          stiffness: 240,
+          useNativeDriver: true,
+        }),
+        RNAnimated.timing(backdropAnim, {
+          toValue: 1,
+          duration: 160,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
+  };
+
+  const handlePanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderMove: handleSheetPanMove,
+      onPanResponderRelease: handleSheetPanRelease,
+      onPanResponderTerminate: handleSheetPanRelease,
+    })
+  ).current;
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gs) =>
+        scrollOffsetRef.current <= 2 && gs.dy > 6 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.15,
+      onMoveShouldSetPanResponderCapture: (_, gs) =>
+        scrollOffsetRef.current <= 2 && gs.dy > 10 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.3,
+      onPanResponderMove: handleSheetPanMove,
+      onPanResponderRelease: handleSheetPanRelease,
+      onPanResponderTerminate: handleSheetPanRelease,
+    })
+  ).current;
 
   const STATS = [
     { label: t('watched'), value: String(watchedIds.length), icon: Play, color: '#A78BFF' },
@@ -79,7 +244,6 @@ const ProfileScreen = () => {
       title: t('accountSettings'),
       items: [
         { id: 'personal', icon: User, label: t('personalInfo') },
-        { id: 'security', icon: Shield, label: t('security') },
         { id: 'privacy', icon: Shield, label: t('privacy') },
         { id: 'language', icon: Globe, label: t('language') },
       ]
@@ -96,6 +260,7 @@ const ProfileScreen = () => {
       title: t('supportAbout'),
       items: [
         { id: 'help', icon: Headset, label: t('helpCenter') },
+        { id: 'check_update', icon: ArrowUpCircle, label: 'Check for Updates' },
         { id: 'about', icon: Info, label: t('aboutAva') },
       ]
     }
@@ -112,6 +277,9 @@ const ProfileScreen = () => {
   const [isAutoplay, setIsAutoplay] = useState(true);
   const [isClearing, setIsClearing] = useState(false);
   const [streak, setStreak] = useState(1);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [updateModalVisible, setUpdateModalVisible] = useState(false);
 
   useEffect(() => {
     handleStreak();
@@ -154,7 +322,7 @@ const ProfileScreen = () => {
     try {
       await updateProfile(displayName, avatarUri);
       Alert.alert('Success', 'Profile updated successfully!');
-      setActiveSection(null);
+      closeSheet();
     } catch (e) {
       Alert.alert('Error', 'Failed to save profile');
     }
@@ -221,50 +389,63 @@ const ProfileScreen = () => {
     }
   };
 
-  const handleLogout = async () => {
-    try {
-      await signOut();
-      Alert.alert('Success', 'Logged out successfully');
-    } catch (error: any) {
-      console.error('Error signing out:', error.message);
-    }
-  };
-
   const handleClearCache = () => {
     Alert.alert(
-      "Clear Cache",
-      "This will remove temporary files and free up space. Your settings and watchlist will be preserved.",
+      'Clear App Cache',
+      `This will clear ${cacheStats.formattedSize} (${cacheStats.itemCount} cached entries). Your Watchlist, Watch History, and App Settings will stay saved.`,
       [
-        { text: "Cancel", style: "cancel" },
-        { 
-          text: "Clear Now", 
-          style: "destructive",
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear Now',
+          style: 'destructive',
           onPress: async () => {
             setIsClearing(true);
-            // Simulate deep cleanup process
-            setTimeout(() => {
+            try {
+              const result = await clearAllAppCache();
+              setCacheStats(result.newStats);
+              setLastCleanupMsg(
+                result.clearedItems > 0
+                  ? `Freed ${result.freedFormatted} (${result.clearedItems} cached items)`
+                  : 'Cache is already clean (0 KB)'
+              );
+              Alert.alert(
+                'Cleanup Complete',
+                result.clearedItems > 0
+                  ? `Cleared ${result.freedFormatted} (${result.clearedItems} cached entries). Watchlist & History preserved.`
+                  : 'App cache is already clean.'
+              );
+            } finally {
               setIsClearing(false);
-              Alert.alert("Cleanup Complete", "AVA has been optimized. 245 MB of temporary data cleared.");
-            }, 2000);
-          }
-        }
+            }
+          },
+        },
       ]
     );
   };
 
-  const handleChangePassword = () => {
-    Alert.alert(
-      "Change Password",
-      "A password reset link has been sent to your email.",
-      [{ text: "OK" }]
-    );
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const info = await checkAppUpdates();
+      if (info.hasUpdate) {
+        setUpdateInfo(info);
+        setUpdateModalVisible(true);
+      } else {
+        Alert.alert('Up to Date', `You are using the latest version (v${APP_VERSION}).`);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
   };
 
   const handleItemPress = (item: any) => {
-    if (item.route) {
+    if (item.id === 'check_update') {
+      handleCheckUpdate();
+    } else if (item.route) {
       navigation.navigate(item.route);
     } else if (item.id) {
-      setActiveSection(item.id);
+      openSection(item.id);
     }
   };
 
@@ -306,28 +487,6 @@ const ProfileScreen = () => {
             </TouchableOpacity>
           </View>
         );
-      case 'security':
-        return (
-          <View style={styles.sheetContent}>
-            <ThemeText style={styles.sheetTitle}>Security & Password</ThemeText>
-            <View style={styles.settingsGroup}>
-              <TouchableOpacity style={styles.settingRow} onPress={handleChangePassword}>
-                <View style={styles.settingInfo}>
-                  <ThemeText style={styles.settingLabel}>Change Password</ThemeText>
-                  <ThemeText style={styles.settingSubLabel}>Update your account password</ThemeText>
-                </View>
-                <ChevronRight color="rgba(255,255,255,0.2)" size={18} />
-              </TouchableOpacity>
-              <View style={styles.settingRow}>
-                <View style={styles.settingInfo}>
-                  <ThemeText style={styles.settingLabel}>App Lock</ThemeText>
-                  <ThemeText style={styles.settingSubLabel}>Secure AVA with biometric lock</ThemeText>
-                </View>
-                <ThemeText style={styles.comingSoonBadge}>SOON</ThemeText>
-              </View>
-            </View>
-          </View>
-        );
       case 'history':
         return (
           <View style={styles.sheetContent}>
@@ -352,8 +511,7 @@ const ProfileScreen = () => {
                     key={`${movie.id}-${index}`} 
                     style={styles.historyItem}
                     onPress={() => { 
-                      setActiveSection(null); 
-                      navigation.navigate('MovieDetail', { movie }); 
+                      closeSheet(() => navigation.navigate('MovieDetail', { movie })); 
                     }}
                   >
                     <Image 
@@ -381,7 +539,17 @@ const ProfileScreen = () => {
       case 'settings':
         return (
           <View style={styles.sheetContent}>
-            <ThemeText style={styles.sheetTitle}>App Settings</ThemeText>
+            <View style={styles.sheetHeader}>
+              <ThemeText style={[styles.sheetTitle, { marginBottom: 0 }]}>App Settings</ThemeText>
+              <TouchableOpacity
+                onPress={refreshCacheStats}
+                style={styles.refreshCachePill}
+                activeOpacity={0.8}
+              >
+                <RefreshCcw color={Colors.primary} size={14} />
+                <ThemeText style={styles.refreshCacheText}>Live Sync</ThemeText>
+              </TouchableOpacity>
+            </View>
             <View style={styles.iosListContainer}>
               <View style={styles.iosListItem}>
                 <View style={styles.settingInfo}>
@@ -409,8 +577,8 @@ const ProfileScreen = () => {
               </View>
               <View style={[styles.iosListItem, { borderBottomWidth: 0 }]}>
                 <View style={styles.settingInfo}>
-                  <ThemeText style={styles.iosLangNativeName}>Autoplay Trailers</ThemeText>
-                  <ThemeText style={styles.iosLangEnglishName}>Start playing videos automatically</ThemeText>
+                  <ThemeText style={styles.iosLangNativeName}>Autoplay Sliders & Trailers</ThemeText>
+                  <ThemeText style={styles.iosLangEnglishName}>Automatically cycle featured movies</ThemeText>
                 </View>
                 <Switch 
                   value={isAutoplay} 
@@ -419,6 +587,16 @@ const ProfileScreen = () => {
                   thumbColor="#FFF"
                 />
               </View>
+            </View>
+
+            <View style={styles.cacheStatsBanner}>
+              <View>
+                <ThemeText style={styles.cacheBannerTitle}>Live Cache Usage</ThemeText>
+                <ThemeText style={styles.cacheBannerSub}>
+                  {cacheStats.itemCount} cached API & search items
+                </ThemeText>
+              </View>
+              <ThemeText style={styles.cacheSizeValue}>{cacheStats.formattedSize}</ThemeText>
             </View>
             
             <TouchableOpacity 
@@ -429,18 +607,33 @@ const ProfileScreen = () => {
               {isClearing ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <ActivityIndicator color="#FF453A" size="small" />
-                  <ThemeText style={styles.dangerActionText}>Cleaning AVA...</ThemeText>
+                  <ThemeText style={styles.dangerActionText}>Cleaning App Cache...</ThemeText>
                 </View>
               ) : (
                 <>
                   <ThemeText style={styles.dangerActionText}>Clear App Cache</ThemeText>
-                  <ThemeText style={styles.dangerActionSubText}>Free up 245 MB of space</ThemeText>
+                  <ThemeText style={styles.dangerActionSubText}>
+                    {lastCleanupMsg
+                      ? lastCleanupMsg
+                      : cacheStats.totalBytes > 0
+                        ? `Free up ${cacheStats.formattedSize} of temporary cache`
+                        : 'Cache is clean (0 KB)'}
+                  </ThemeText>
                 </>
               )}
             </TouchableOpacity>
           </View>
         );
-      case 'language':
+      case 'language': {
+        const filteredLanguages = LANGUAGES.filter((lang) => {
+          const q = languageQuery.trim().toLowerCase();
+          if (!q) return true;
+          return (
+            lang.name.toLowerCase().includes(q) ||
+            lang.nativeName.toLowerCase().includes(q) ||
+            lang.code.toLowerCase().includes(q)
+          );
+        });
         return (
           <View style={styles.sheetContent}>
             <View style={styles.sheetHeader}>
@@ -448,12 +641,23 @@ const ProfileScreen = () => {
               <Globe color={Colors.primary} size={24} />
             </View>
             <View style={styles.iosSearchBox}>
-              <Search size={16} color="rgba(255,255,255,0.4)" />
-              <ThemeText style={styles.iosSearchPlaceholder}>{t('searchLanguage') || 'Search Language'}</ThemeText>
+              <Search size={16} color="rgba(255,255,255,0.45)" />
+              <TextInput
+                value={languageQuery}
+                onChangeText={setLanguageQuery}
+                placeholder={t('searchLanguage') || 'Search Language'}
+                placeholderTextColor="rgba(255,255,255,0.35)"
+                style={styles.iosSearchInput}
+              />
+              {languageQuery.length > 0 && (
+                <TouchableOpacity onPress={() => setLanguageQuery('')}>
+                  <ThemeText style={{ color: Colors.primary, fontSize: 12, fontWeight: '700' }}>Clear</ThemeText>
+                </TouchableOpacity>
+              )}
             </View>
 
             <View style={styles.iosListContainer}>
-              {LANGUAGES.map((lang, index) => {
+              {filteredLanguages.map((lang, index) => {
                 const isActive = language === lang.code;
                 return (
                   <TouchableOpacity 
@@ -461,7 +665,7 @@ const ProfileScreen = () => {
                     style={[
                       styles.iosListItem,
                       index === 0 && styles.iosListItemFirst,
-                      index === LANGUAGES.length - 1 && styles.iosListItemLast
+                      index === filteredLanguages.length - 1 && styles.iosListItemLast
                     ]}
                     onPress={() => setLanguage(lang.code)}
                     activeOpacity={0.7}
@@ -491,6 +695,7 @@ const ProfileScreen = () => {
             </View>
           </View>
         );
+      }
       case 'privacy':
         return (
           <View style={styles.sheetContent}>
@@ -514,155 +719,17 @@ const ProfileScreen = () => {
         return (
           <View style={styles.sheetContent}>
             <ThemeText style={styles.sheetTitle}>Help Center</ThemeText>
-            <ThemeText style={styles.helpText}>Our support team is available 24/7 to assist you. Please visit our website or contact us via email at support@ava.com</ThemeText>
-            <TouchableOpacity style={styles.contactBtn} onPress={() => setActiveSection(null)}>
-              <ThemeText style={styles.contactBtnText}>Contact Support</ThemeText>
+            <ThemeText style={styles.helpText}>
+              Need help with playback servers, subtitles, or recommendations? Reach out directly on Telegram for fast developer support.
+            </ThemeText>
+            <TouchableOpacity
+              style={styles.contactBtn}
+              onPress={() => Linking.openURL('https://t.me/gaurav_tnwr00')}
+              activeOpacity={0.85}
+            >
+              <Send color={Colors.primary} size={18} />
+              <ThemeText style={styles.contactBtnText}>Message @gaurav_tnwr00 on Telegram</ThemeText>
             </TouchableOpacity>
-          </View>
-        );
-      case 'developer':
-        return (
-          <View style={styles.sheetContent}>
-            {/* Background Glow */}
-            <View style={styles.devGlow} />
-            
-            <View style={styles.devHeader}>
-              <View style={styles.avatarWrapper}>
-                <LinearGradient
-                  colors={[Colors.primary, '#A78BFF', '#FF453A']}
-                  style={styles.avatarGradient}
-                >
-                  <Image 
-                    source={require('../assets/devloper.jpeg')} 
-                    style={styles.devAvatar} 
-                  />
-                </LinearGradient>
-                <Animated.View 
-                  entering={FadeIn.delay(500)}
-                  style={styles.devBadge}
-                >
-                  <Crown color="#FFF" size={14} fill="#FFF" />
-                </Animated.View>
-              </View>
-              
-              <View style={styles.devMainInfo}>
-                <ThemeText style={styles.devName}>GAURAV TNWR</ThemeText>
-                <View style={styles.verifiedRow}>
-                  <CheckCircle2 color="#2496FF" size={14} fill="rgba(36, 150, 255, 0.2)" />
-                  <ThemeText style={styles.devRole}>Lead Software Architect</ThemeText>
-                </View>
-              </View>
-            </View>
-
-            {/* Tech Stats */}
-            <View style={styles.techStatsRow}>
-              <View style={styles.techStatItem}>
-                <Code2 color={Colors.primary} size={20} />
-                <ThemeText style={styles.techStatValue}>500+</ThemeText>
-                <ThemeText style={styles.techStatLabel}>Commits</ThemeText>
-              </View>
-              <View style={styles.techStatDivider} />
-              <View style={styles.techStatItem}>
-                <Zap color="#FFD700" size={20} />
-                <ThemeText style={styles.techStatValue}>99.9%</ThemeText>
-                <ThemeText style={styles.techStatLabel}>Uptime</ThemeText>
-              </View>
-              <View style={styles.techStatDivider} />
-              <View style={styles.techStatItem}>
-                <Coffee color="#A27B5C" size={20} />
-                <ThemeText style={styles.techStatValue}>∞</ThemeText>
-                <ThemeText style={styles.techStatLabel}>Coffee</ThemeText>
-              </View>
-            </View>
-
-            <View style={styles.devBioContainer}>
-              <ThemeText style={styles.devBio}>
-                Crafting digital experiences that push the boundaries of mobile entertainment. Specialized in high-performance React Native architectures and premium UI/UX design.
-              </ThemeText>
-            </View>
-
-            <View style={styles.socialGrid}>
-              <TouchableOpacity 
-                style={styles.socialCard}
-                onPress={() => Linking.openURL('https://instagram.com/gaurav_tnwr00')}
-              >
-                <View style={[styles.socialIconBox, { backgroundColor: 'rgba(225, 48, 108, 0.1)' }]}>
-                  <Image 
-                    source={{ uri: 'https://cdn-icons-png.flaticon.com/512/2111/2111463.png' }} 
-                    style={styles.brandIcon}
-                  />
-                </View>
-                <View style={styles.socialInfo}>
-                  <ThemeText style={styles.socialLabel}>Instagram</ThemeText>
-                  <ThemeText style={styles.socialId}>gaurav_tnwr00</ThemeText>
-                </View>
-                <ChevronRight color="rgba(255,255,255,0.1)" size={16} />
-              </TouchableOpacity>
-
-              <TouchableOpacity 
-                style={styles.socialCard}
-                onPress={() => Linking.openURL('https://snapchat.com/add/gaurav_tnwr00')}
-              >
-                <View style={[styles.socialIconBox, { backgroundColor: 'rgba(255, 252, 0, 0.1)' }]}>
-                  <Image 
-                    source={{ uri: 'https://png.pngtree.com/element_our/sm/20180626/sm_5b321c9cb2d25.jpg' }} 
-                    style={styles.brandIcon}
-                  />
-                </View>
-                <View style={styles.socialInfo}>
-                  <ThemeText style={styles.socialLabel}>Snapchat</ThemeText>
-                  <ThemeText style={styles.socialId}>gaurav_tnwr00</ThemeText>
-                </View>
-                <ChevronRight color="rgba(255,255,255,0.1)" size={16} />
-              </TouchableOpacity>
-
-              <TouchableOpacity 
-                style={styles.socialCard}
-                onPress={() => Linking.openURL('mailto:gaurav1000m@gmail.com')}
-              >
-                <LinearGradient
-                  colors={['rgba(36, 150, 255, 0.1)', 'rgba(36, 150, 255, 0.02)']}
-                  style={styles.socialIconBox}
-                >
-                  <Mail color="#2496FF" size={20} />
-                </LinearGradient>
-                <View style={styles.socialInfo}>
-                  <ThemeText style={styles.socialLabel}>Professional Email</ThemeText>
-                  <ThemeText style={styles.socialId}>gaurav1000m@gmail.com</ThemeText>
-                </View>
-                <ChevronRight color="rgba(255,255,255,0.1)" size={16} />
-              </TouchableOpacity>
-
-              <View style={styles.socialRow}>
-                <TouchableOpacity 
-                  style={[styles.socialCardSmall, { flex: 1 }]}
-                  onPress={() => Linking.openURL('https://github.com/Gaurav1000m')}
-                >
-                  <Image 
-                    source={{ uri: 'https://cdn-icons-png.flaticon.com/512/25/25231.png' }} 
-                    style={[styles.brandIcon, { tintColor: '#FFF' }]}
-                  />
-                  <ThemeText style={styles.socialCardSmallText}>GitHub</ThemeText>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={[styles.socialCardSmall, { flex: 1, backgroundColor: 'rgba(10, 102, 194, 0.1)' }]}
-                  onPress={() => Linking.openURL('https://www.linkedin.com/in/gaurav-tanwar-455066312/')}
-                >
-                  <Image 
-                    source={{ uri: 'https://cdn-icons-png.flaticon.com/512/174/174857.png' }} 
-                    style={styles.brandIcon}
-                  />
-                  <ThemeText style={[styles.socialCardSmallText, { color: '#0A66C2' }]}>LinkedIn</ThemeText>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={styles.devFooter}>
-              <ThemeText style={styles.devFooterText}>
-                Version 4.0.2 Premium Edition{"\n"}
-                Handcrafted with precision by Gaurav Tnwr
-              </ThemeText>
-            </View>
           </View>
         );
       default:
@@ -671,12 +738,12 @@ const ProfileScreen = () => {
   };
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+    <SafeAreaView style={styles.container} edges={['bottom']}>
+      <StatusBar barStyle="light-content" />
       
       <ScrollView 
         showsVerticalScrollIndicator={false} 
-        contentContainerStyle={[styles.scrollContent]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 120 }]}
       >
         {/* Modern Glassmorphic Header */}
         <View style={styles.headerSection}>
@@ -693,7 +760,11 @@ const ProfileScreen = () => {
             entering={FadeIn.duration(800)}
             style={[styles.profileInfo, { marginTop: insets.top + 50 }]}
           >
-            <View style={styles.avatarContainer}>
+            <TouchableOpacity
+              style={styles.avatarContainer}
+              onPress={() => openSection('personal')}
+              activeOpacity={0.85}
+            >
               <LinearGradient
                 colors={[Colors.primary, '#A78BFF', '#FF453A']}
                 style={styles.avatarBorder}
@@ -704,10 +775,10 @@ const ProfileScreen = () => {
                 />
               </LinearGradient>
               <View style={styles.onlineDot} />
-            </View>
+            </TouchableOpacity>
             
             <ThemeText style={styles.userName}>{displayName}</ThemeText>
-            <ThemeText style={styles.userEmail}>{user?.email || 'alex.m@cinematic.com'}</ThemeText>
+            <ThemeText style={styles.userEmail}>Local Cinema Profile • No Account Needed</ThemeText>
           </Animated.View>
         </View>
 
@@ -717,17 +788,17 @@ const ProfileScreen = () => {
             <View style={styles.statItem}>
               <Play color="#A78BFF" size={22} />
               <ThemeText style={styles.statValue}>{watchedIds.length}</ThemeText>
-              <ThemeText style={styles.statLabel}>Watched</ThemeText>
+              <ThemeText style={styles.statLabel}>{t('watched')}</ThemeText>
             </View>
             <View style={styles.statItem}>
               <Heart color="#FF453A" size={22} />
               <ThemeText style={styles.statValue}>{watchlist.length}</ThemeText>
-              <ThemeText style={styles.statLabel}>Watchlist</ThemeText>
+              <ThemeText style={styles.statLabel}>{t('watchlist')}</ThemeText>
             </View>
             <View style={styles.statItem}>
               <Zap color="#FFD700" size={22} />
               <ThemeText style={styles.statValue}>{streak}d</ThemeText>
-              <ThemeText style={styles.statLabel}>Streak</ThemeText>
+              <ThemeText style={styles.statLabel}>{t('streak')}</ThemeText>
             </View>
           </BlurView>
         </View>
@@ -769,81 +840,204 @@ const ProfileScreen = () => {
             </Animated.View>
           ))}
 
-          {/* Logout Button */}
-          <TouchableOpacity 
-            style={styles.logoutBtn} 
-            onPress={handleLogout}
-            activeOpacity={0.8}
-          >
-            <LinearGradient
-              colors={['rgba(255, 69, 58, 0.15)', 'rgba(255, 69, 58, 0.05)']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.logoutGradient}
-            >
-              <LogOut color="#FF453A" size={20} />
-              <ThemeText style={styles.logoutText}>Sign Out of AVA</ThemeText>
-            </LinearGradient>
-          </TouchableOpacity>
-          
-          <ThemeText style={styles.versionInfo}>Developed by GAURAV TNWR • v4.0.2</ThemeText>
+          <View style={styles.disclaimerCard}>
+            <View style={styles.disclaimerHeader}>
+              <Info size={15} color="#64D2FF" />
+              <ThemeText style={styles.disclaimerTitle}>Educational Purpose Disclaimer</ThemeText>
+            </View>
+            <ThemeText style={styles.disclaimerBody}>
+              This app is created strictly for educational and demonstration purposes only. It does not host, upload, or store any video or media files on its own servers. All metadata and streams are provided via public third-party APIs.
+            </ThemeText>
+          </View>
+
+          <ThemeText style={styles.versionInfo}>Developed by GAURAV TNWR • v{APP_VERSION}</ThemeText>
         </View>
       </ScrollView>
+
+      <AppUpdateModal
+        visible={updateModalVisible}
+        updateInfo={updateInfo}
+        onClose={() => setUpdateModalVisible(false)}
+      />
 
       <Modal
         visible={activeSection !== null}
         transparent={true}
-        animationType="slide"
-        onRequestClose={() => setActiveSection(null)}
+        statusBarTranslucent={true}
+        navigationBarTranslucent={true}
+        animationType="none"
+        onRequestClose={() => closeSheet()}
       >
         <View style={styles.modalOverlay}>
-          <TouchableOpacity 
-            style={styles.dismissOverlay} 
-            activeOpacity={1} 
-            onPress={() => setActiveSection(null)}
-          />
-          <BlurView intensity={80} tint="dark" style={styles.bottomSheet}>
-            <View style={styles.sheetHandle} />
-            <ScrollView 
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.sheetScrollContent}
-            >
-              {renderSectionContent()}
-            </ScrollView>
-            <TouchableOpacity 
-              style={styles.closeSheetBtn} 
-              onPress={() => setActiveSection(null)}
-            >
-              <ThemeText style={styles.closeSheetText}>Done</ThemeText>
-            </TouchableOpacity>
-          </BlurView>
+          <RNAnimated.View
+            style={[
+              styles.dismissBackdrop,
+              { opacity: backdropAnim },
+            ]}
+          >
+            <TouchableOpacity
+              style={StyleSheet.absoluteFill}
+              activeOpacity={1}
+              onPress={() => closeSheet()}
+            />
+          </RNAnimated.View>
+
+          <RNAnimated.View
+            style={[
+              styles.bottomSheetOuter,
+              { transform: [{ translateY: slideAnim }] },
+            ]}
+            {...panResponder.panHandlers}
+          >
+            <View style={styles.bottomSheetClip}>
+              <BlurView intensity={75} tint="dark" style={[styles.bottomSheet, { paddingBottom: Math.max(insets.bottom, 20) + 10 }]}>
+                <View style={styles.sheetDragArea} {...handlePanResponder.panHandlers}>
+                  <View style={styles.sheetHandle} />
+                </View>
+
+                <ScrollView 
+                  showsVerticalScrollIndicator={false}
+                  style={{ flexGrow: 0 }}
+                  contentContainerStyle={styles.sheetScrollContent}
+                  keyboardShouldPersistTaps="handled"
+                  scrollEventThrottle={16}
+                  onScroll={(e) => {
+                    scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+                  }}
+                >
+                  {renderSectionContent()}
+                </ScrollView>
+
+                <TouchableOpacity 
+                  style={styles.closeSheetBtn} 
+                  onPress={() => closeSheet()}
+                  activeOpacity={0.85}
+                >
+                  <ThemeText style={styles.closeSheetText}>{t('close') || 'Close'}</ThemeText>
+                </TouchableOpacity>
+              </BlurView>
+            </View>
+          </RNAnimated.View>
+        </View>
+      </Modal>
+
+      {/* React Bits BorderGlow + ProfileCard Centered Developer Popup (Full-Screen Dark Black) */}
+      <Modal
+        visible={devPopupVisible}
+        transparent={true}
+        statusBarTranslucent={true}
+        navigationBarTranslucent={true}
+        animationType="none"
+        onRequestClose={closeDevPopup}
+      >
+        <View style={styles.devPopupOverlay}>
+          <RNAnimated.View
+            style={[styles.devDarkBackdrop, { opacity: popupOpacity }]}
+          >
+            <TouchableOpacity
+              style={StyleSheet.absoluteFill}
+              activeOpacity={1}
+              onPress={closeDevPopup}
+            />
+          </RNAnimated.View>
+
+          <RNAnimated.View
+            style={[
+              styles.devPopupWrapper,
+              {
+                opacity: popupOpacity,
+                transform: [{ scale: popupScale }],
+              },
+            ]}
+          >
+            <ProfileCard
+              name="GAURAV TNWR"
+              title="Software Architect"
+              handle="gaurav_tnwr00"
+              status="Online"
+              statusColor="#22c55e"
+              contactText="Contact"
+              avatarUrl={require('../assets/devloper.jpeg')}
+              miniAvatarUrl={require('../assets/devloper.jpeg')}
+              holo={0}
+              glare={0}
+              tiltStrength={12}
+              parallax={8}
+              radius={16}
+              enableTilt={true}
+              intro={true}
+              showUserInfo={true}
+              theme="dark"
+              onContactClick={() => Linking.openURL('https://t.me/gaurav_tnwr00')}
+            />
+
+            <View style={styles.devPopupBottomBar}>
+              <TouchableOpacity
+                style={styles.idSocialBtn}
+                onPress={() => Linking.openURL('https://instagram.com/gaurav_tnwr00')}
+                activeOpacity={0.85}
+              >
+                <Image
+                  source={{ uri: 'https://cdn-icons-png.flaticon.com/512/2111/2111463.png' }}
+                  style={styles.brandIcon}
+                />
+                <ThemeText style={styles.idSocialBtnText}>Instagram</ThemeText>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.idSocialBtn}
+                onPress={() => Linking.openURL('https://github.com/Gaurav1000m')}
+                activeOpacity={0.85}
+              >
+                <Image
+                  source={{ uri: 'https://cdn-icons-png.flaticon.com/512/25/25231.png' }}
+                  style={[styles.brandIcon, { tintColor: '#FFF' }]}
+                />
+                <ThemeText style={styles.idSocialBtnText}>GitHub</ThemeText>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.devPopupDonePill}
+                onPress={closeDevPopup}
+                activeOpacity={0.85}
+              >
+                <ThemeText style={styles.closeSheetText}>{t('done') || 'Done'}</ThemeText>
+              </TouchableOpacity>
+            </View>
+          </RNAnimated.View>
         </View>
       </Modal>
 
       {/* Top Actions */}
       <View style={[styles.topActions, { top: insets.top + 10 }]}>
-        <TouchableOpacity style={styles.actionBtn} onPress={() => navigation.goBack()}>
-          <BlurView intensity={30} tint="dark" style={styles.actionBtnBlur}>
-            <ChevronRight color="#FFF" size={24} style={{ transform: [{ rotate: '180deg' }] }} />
+        <TouchableOpacity
+          style={styles.actionBtn}
+          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home'))}
+          activeOpacity={0.85}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+        >
+          <BlurView intensity={45} tint="dark" style={styles.actionBtnBlur}>
+            <ChevronLeft color="#FFF" size={22} />
           </BlurView>
         </TouchableOpacity>
         
         <TouchableOpacity 
           style={styles.actionBtn}
-          onPress={() => setActiveSection('developer')}
-          hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}
+          onPress={() => openSection('developer')}
+          activeOpacity={0.85}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         >
-          <BlurView intensity={30} tint="dark" style={styles.actionBtnBlur}>
-            <Settings color="#FFF" size={22} />
+          <BlurView intensity={45} tint="dark" style={styles.actionBtnBlur}>
+            <Code2 color="#FFF" size={20} />
           </BlurView>
         </TouchableOpacity>
       </View>
-    </View>
+    </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.bg },
+  container: { flex: 1, backgroundColor: '#000000' },
   scrollContent: { paddingBottom: 120 },
   headerSection: {
     height: 440,
@@ -852,7 +1046,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerBg: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     width: '100%',
     height: '100%',
   },
@@ -992,8 +1186,10 @@ const styles = StyleSheet.create({
   menuIconBox: {
     width: 38,
     height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1070,8 +1266,51 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,69,58,0.1)',
     borderRadius: 16,
     padding: 16,
+    marginTop: 12,
     borderWidth: 1,
     borderColor: 'rgba(255,69,58,0.2)',
+  },
+  refreshCachePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(0, 122, 255, 0.14)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 122, 255, 0.3)',
+  },
+  refreshCacheText: {
+    color: Colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  cacheStatsBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  cacheBannerTitle: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  cacheBannerSub: {
+    color: 'rgba(255,255,255,0.45)',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  cacheSizeValue: {
+    color: '#64D2FF',
+    fontSize: 16,
+    fontWeight: '900',
   },
   dangerActionText: {
     color: '#FF453A',
@@ -1088,8 +1327,33 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.15)',
     fontSize: 12,
     fontWeight: '600',
-    marginTop: 30,
+    marginTop: 20,
     marginBottom: 20,
+  },
+  disclaimerCard: {
+    marginTop: 18,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.09)',
+  },
+  disclaimerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 6,
+  },
+  disclaimerTitle: {
+    color: '#64D2FF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  disclaimerBody: {
+    color: 'rgba(255,255,255,0.52)',
+    fontSize: 11.5,
+    lineHeight: 17,
+    fontWeight: '500',
   },
   topActions: {
     position: 'absolute',
@@ -1097,58 +1361,71 @@ const styles = StyleSheet.create({
     right: 20,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    zIndex: 100,
+    zIndex: 200,
+    elevation: 20,
   },
   actionBtn: {
     width: 44,
     height: 44,
-    borderRadius: 14,
+    borderRadius: 22,
     overflow: 'hidden',
   },
   actionBtnBlur: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.4)',
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.22)',
   },
   // Modal & Sheet Styles
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
     justifyContent: 'flex-end',
   },
-  dismissOverlay: {
-    ...StyleSheet.absoluteFillObject,
+  dismissBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'transparent',
   },
-  bottomSheet: {
-    backgroundColor: '#121418',
+  bottomSheetOuter: {
+    width: '100%',
+    maxHeight: '84%',
+  },
+  bottomSheetClip: {
+    width: '100%',
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === 'ios' ? 40 : 24,
-    maxHeight: '85%',
-    minHeight: 450,
-    borderTopWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
     overflow: 'hidden',
+    backgroundColor: '#050608',
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  bottomSheet: {
+    backgroundColor: 'rgba(5, 6, 8, 0.92)',
+    paddingHorizontal: 22,
+    paddingTop: 10,
+  },
+  sheetDragArea: {
+    width: '100%',
+    paddingTop: 6,
+    paddingBottom: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sheetScrollContent: {
-    paddingBottom: 20,
+    paddingBottom: 8,
   },
   sheetHandle: {
-    width: 40,
-    height: 4,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderRadius: 2,
+    width: 44,
+    height: 5,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+    borderRadius: 3,
     alignSelf: 'center',
-    marginBottom: 20,
   },
-  sheetContent: {
-    flex: 1,
-  },
+  sheetContent: {},
   sheetTitle: {
     fontSize: 24,
     fontWeight: '800',
@@ -1156,14 +1433,19 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   closeSheetBtn: {
-    marginTop: 20,
+    marginTop: 18,
     alignItems: 'center',
-    paddingVertical: 12,
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
   },
   closeSheetText: {
-    color: 'rgba(255,255,255,0.4)',
-    fontSize: 16,
-    fontWeight: '600',
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '700',
   },
   // Sub-section Component Styles
   inputGroup: {
@@ -1218,13 +1500,13 @@ const styles = StyleSheet.create({
   avatarBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 999,
     gap: 8,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.22)',
   },
   avatarBtnText: {
     color: '#FFF',
@@ -1255,14 +1537,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(255,255,255,0.06)',
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 20,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 18,
     gap: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
   },
-  iosSearchPlaceholder: {
-    color: 'rgba(255,255,255,0.3)',
+  iosSearchInput: {
+    flex: 1,
+    color: '#FFF',
     fontSize: 15,
+    fontWeight: '500',
+    paddingVertical: 0,
   },
   iosListContainer: {
     backgroundColor: 'rgba(255,255,255,0.03)',
@@ -1388,12 +1676,15 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   contactBtn: {
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 16,
-    padding: 18,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(0,122,255,0.14)',
+    borderRadius: 999,
+    padding: 16,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(0,122,255,0.35)',
   },
   contactBtnText: {
     color: '#FFF',
@@ -1466,191 +1757,58 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: Colors.primary,
   },
-  // Developer Info Styles
-  devGlow: {
-    position: 'absolute',
-    top: -50,
-    alignSelf: 'center',
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    backgroundColor: Colors.primary,
-    opacity: 0.15,
-    transform: [{ scale: 2 }],
-  },
-  devHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 30,
-    marginTop: 10,
-    gap: 20,
-  },
-  avatarWrapper: {
-    position: 'relative',
-  },
-  avatarGradient: {
-    padding: 3,
-    borderRadius: 60,
-  },
-  devAvatar: {
-    width: 110,
-    height: 110,
-    borderRadius: 55,
-    borderWidth: 3,
-    borderColor: '#121418',
-  },
-  devBadge: {
-    position: 'absolute',
-    bottom: -4,
-    right: -4,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: Colors.primary,
+  // Developer Info ProfileCard + BorderGlow Popup Styles
+  devPopupOverlay: {
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 4,
-    borderColor: '#121418',
-    zIndex: 10,
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    paddingHorizontal: 18,
+    backgroundColor: '#000000',
   },
-  devMainInfo: {
-    flex: 1,
+  devDarkBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: '#000000',
   },
-  devName: {
-    color: '#FFF',
-    fontSize: 24,
-    fontWeight: '900',
-    letterSpacing: -0.5,
-  },
-  verifiedRow: {
-    flexDirection: 'row',
+  devPopupWrapper: {
+    width: '100%',
+    maxWidth: 348,
     alignItems: 'center',
-    gap: 6,
-    marginTop: 4,
-  },
-  devRole: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 13,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
-  techStatsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.03)',
-    borderRadius: 20,
-    paddingVertical: 15,
-    marginBottom: 25,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
-  },
-  techStatItem: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 4,
-  },
-  techStatDivider: {
-    width: 1,
-    height: 20,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-  },
-  techStatValue: {
-    color: '#FFF',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  techStatLabel: {
-    color: 'rgba(255,255,255,0.4)',
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  devBioContainer: {
-    marginBottom: 30,
-  },
-  devBio: {
-    color: 'rgba(255,255,255,0.6)',
-    fontSize: 15,
-    lineHeight: 22,
-    fontWeight: '500',
-  },
-  socialGrid: {
-    gap: 12,
-  },
-  socialCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    padding: 14,
-    borderRadius: 18,
     gap: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
   },
-  socialIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    justifyContent: 'center',
+  devPopupBottomBar: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 8,
+  },
+  idSocialBtn: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
-    overflow: 'hidden',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 22, 28, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  idSocialBtnText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  devPopupDonePill: {
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 11,
+    borderRadius: 999,
+    backgroundColor: Colors.primary,
   },
   brandIcon: {
-    width: 24,
-    height: 24,
+    width: 15,
+    height: 15,
     resizeMode: 'contain',
-  },
-  socialInfo: {
-    flex: 1,
-  },
-  socialLabel: {
-    color: 'rgba(255,255,255,0.4)',
-    fontSize: 10,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  socialId: {
-    color: '#FFF',
-    fontSize: 15,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  socialRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  socialCardSmall: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    paddingVertical: 14,
-    borderRadius: 18,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-  },
-  socialCardSmallText: {
-    color: '#FFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  devFooter: {
-    marginTop: 35,
-    alignItems: 'center',
-  },
-  devFooterText: {
-    color: 'rgba(255,255,255,0.2)',
-    fontSize: 11,
-    textAlign: 'center',
-    lineHeight: 18,
-    fontWeight: '600',
   },
 });
 

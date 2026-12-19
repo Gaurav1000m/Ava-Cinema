@@ -73,7 +73,7 @@ const NotificationScreen = () => {
   return (
     <View style={styles.container}>
       <LinearGradient
-        colors={['#1A1A1A', '#0F1116']}
+        colors={['#000000', '#000000']}
         style={StyleSheet.absoluteFill}
       />
       
@@ -152,13 +152,14 @@ const NotificationScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0F1116' },
+  container: { flex: 1, backgroundColor: '#000000' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingBottom: 20,
     gap: 15,
+    backgroundColor: '#000000',
   },
   backBtn: {},
   circleBtn: {

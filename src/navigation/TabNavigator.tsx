@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { 
   Home, 
@@ -8,10 +8,11 @@ import {
   Calendar,
   Zap,
 } from 'lucide-react-native';
-import { View, StyleSheet, TouchableOpacity, Platform, Dimensions, Text } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Platform, Dimensions, Text, Keyboard } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ThemeText from '../components/ThemeText';
 import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import Animated, { 
   useAnimatedStyle, 
@@ -36,7 +37,7 @@ const TabBarItem = ({ route, isFocused, onPress }: any) => {
   const activeColor = Colors.primary; // Back to App Primary (Blue)
   const inactiveColor = '#8E8E93';
 
-  let Icon;
+  let Icon: React.ComponentType<any> = Home;
   let label = route.name;
 
   if (route.name === 'Home') {
@@ -93,35 +94,58 @@ const TabBarItem = ({ route, isFocused, onPress }: any) => {
 
 const CustomTabBar = ({ state, descriptors, navigation }: any) => {
   const insets = useSafeAreaInsets();
-  
-  // Dynamic bottom positioning based on device safety area
-  const bottomInset = Platform.OS === 'ios' ? Math.max(insets.bottom, 20) : 25;
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  if (keyboardVisible) {
+    return null;
+  }
+
+  const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 20 : 18);
 
   return (
-    <View style={[styles.tabBarWrapper, { bottom: bottomInset }]}>
-      <View style={styles.tabBarContainer}>
-        <BlurView intensity={25} tint="dark" style={styles.blurContainer}>
-          <View style={styles.innerBar}>
-            {state.routes.map((route: any, index: number) => {
-              const isFocused = state.index === index;
-              const onPress = () => {
-                if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                navigation.navigate(route.name);
-              };
+    <>
+      <LinearGradient
+        colors={['transparent', 'rgba(0,0,0,0.85)', '#000000']}
+        locations={[0, 0.55, 1]}
+        pointerEvents="none"
+        style={[styles.bottomFade, { height: bottomInset + 92 }]}
+      />
+      <View style={[styles.tabBarWrapper, { bottom: bottomInset }]}>
+        <View style={styles.tabBarContainer}>
+          <BlurView intensity={55} tint="dark" style={styles.blurContainer}>
+            <View style={styles.innerBar}>
+              {state.routes.map((route: any, index: number) => {
+                const isFocused = state.index === index;
+                const onPress = () => {
+                  if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  navigation.navigate(route.name);
+                };
 
-              return (
-                <TabBarItem
-                  key={index}
-                  route={{...route, index}}
-                  isFocused={isFocused}
-                  onPress={onPress}
-                />
-              );
-            })}
-          </View>
-        </BlurView>
+                return (
+                  <TabBarItem
+                    key={index}
+                    route={{...route, index}}
+                    isFocused={isFocused}
+                    onPress={onPress}
+                  />
+                );
+              })}
+            </View>
+          </BlurView>
+        </View>
       </View>
-    </View>
+    </>
   );
 };
 
@@ -130,7 +154,7 @@ const TabNavigator = () => {
     <Tab.Navigator
       id="TabNavigator"
       tabBar={props => <CustomTabBar {...props} />}
-      screenOptions={{ headerShown: false }}
+      screenOptions={{ headerShown: false, tabBarHideOnKeyboard: true }}
     >
       <Tab.Screen name="Home"      component={HomeScreen} />
       <Tab.Screen name="Search"    component={SearchScreen} />
@@ -142,6 +166,13 @@ const TabNavigator = () => {
 };
 
 const styles = StyleSheet.create({
+  bottomFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 999,
+  },
   tabBarWrapper: {
     position: 'absolute',
     left: 0,
@@ -155,12 +186,18 @@ const styles = StyleSheet.create({
     height: 70,
     borderRadius: 40,
     overflow: 'hidden',
-    backgroundColor: '#111111', // Solid dark like image
+    backgroundColor: 'rgba(0, 0, 0, 0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.65,
+    shadowRadius: 20,
+    elevation: 16,
   },
   blurContainer: {
     flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
   },
   innerBar: {
     flex: 1,

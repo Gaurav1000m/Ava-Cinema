@@ -25,10 +25,12 @@ import {
   Grid,
   Filter,
 } from 'lucide-react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
 import { useSearch, useHomeData } from '../hooks/useTMDB';
-import { posterUrl, releaseYear, formatRating, avatarUrl } from '../services/tmdb';
+import { posterUrl, releaseYear, formatRating, avatarUrl, findByImdbId } from '../services/tmdb';
+import { hdplayItemToNavMovie, HDPlay4uItem } from '../services/hdplay4u';
+import { fetchOMDbByImdbId } from '../services/omdb';
 import { MovieRowSkeleton } from '../components/Skeleton';
 import { useLanguage } from '../context/LanguageContext';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -42,12 +44,12 @@ import Animated, {
 const { width } = Dimensions.get('window');
 
 const GENRES = [
-  { id: 28, name: 'action', color: '#FF3B30', image: 'https://images.unsplash.com/photo-1594909122845-11baa439b7bf?w=500&q=80' },
-  { id: 35, name: 'comedy', color: '#FF9500', image: 'https://images.unsplash.com/photo-1543584730-8919623821a7?w=500&q=80' },
-  { id: 18, name: 'drama', color: '#AF52DE', image: 'https://images.unsplash.com/photo-1485846234645-a62644f84728?w=500&q=80' },
-  { id: 27, name: 'horror', color: '#5856D6', image: 'https://images.unsplash.com/photo-1509248961158-e54f6934749c?w=500&q=80' },
-  { id: 878, name: 'Sci-Fi', color: '#007AFF', image: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=500&q=80' },
-  { id: 10749, name: 'Romance', color: '#FF2D55', image: 'https://images.unsplash.com/photo-1518131394553-8b9644837515?w=500&q=80' },
+  { id: 28, name: 'action', color: '#FF3B30', image: 'https://image.tmdb.org/t/p/w780/tXNt66khUBZcusc22INKCeGRr4l.jpg' },
+  { id: 35, name: 'comedy', color: '#FF9500', image: 'https://image.tmdb.org/t/p/w780/6IY6Ok90VrBR4Xnr9DIeCeeCYP2.jpg' },
+  { id: 18, name: 'drama', color: '#AF52DE', image: 'https://image.tmdb.org/t/p/w780/vrc2qeRHFI4MHQ9AdiBjZtNLdxj.jpg' },
+  { id: 27, name: 'horror', color: '#5856D6', image: 'https://image.tmdb.org/t/p/w780/egKlexikp6Gty2xgd7TacPnS3oF.jpg' },
+  { id: 878, name: 'Sci-Fi', color: '#007AFF', image: 'https://image.tmdb.org/t/p/w780/Ab0xvjvnZIbqKUItfX08jf1qH17.jpg' },
+  { id: 10749, name: 'Romance', color: '#FF2D55', image: 'https://image.tmdb.org/t/p/w780/sCzcYW9h55WcesOqA12cgEr9Exw.jpg' },
 ];
 
 const MOODS = [
@@ -66,28 +68,81 @@ const SearchScreen = () => {
   const { t } = useLanguage();
   const [query, setQuery] = useState('');
   const [recentSearches, setRecentSearches] = useState(INITIAL_RECENT_SEARCHES);
+  const [imdbLookupMovie, setImdbLookupMovie] = useState<any | null>(null);
   const insets = useSafeAreaInsets();
-  const { data: searchData, loading: searchLoading } = useSearch(query);
-  const { trending } = useHomeData();
+  const { data: searchData, hdplayData, loading: searchLoading } = useSearch(query);
+  const { trending, hdplayFilters } = useHomeData();
 
   const results = searchData?.results ?? [];
-  const movieResults = results.filter((item: any) => item.media_type !== 'person');
+  const hdResults: HDPlay4uItem[] = (hdplayData?.results ?? []).filter(
+    (item) => item.type !== 'series' && !item.link?.includes('/series/')
+  );
+  const movieResults = results.filter((item: any) => item.media_type !== 'person' && item.media_type !== 'tv');
   const actorResults = results.filter((item: any) => item.media_type === 'person');
-  
-  const noResults = query.trim().length > 0 && !searchLoading && results.length === 0;
 
   useEffect(() => {
-    loadHistory();
-  }, []);
+    const clean = query.trim();
+    if (!/^tt\d{5,}$/i.test(clean)) {
+      setImdbLookupMovie(null);
+      return;
+    }
+    let active = true;
+    Promise.all([findByImdbId(clean).catch(() => null), fetchOMDbByImdbId(clean).catch(() => null)]).then(
+      ([tmdbHit, omdbHit]) => {
+        if (!active) return;
+        const m = tmdbHit?.movie_results?.[0];
+        if (m) {
+          setImdbLookupMovie({
+            ...m,
+            imdbId: clean,
+            mediaType: 'movie',
+          });
+        } else if (omdbHit && omdbHit.Type !== 'series') {
+          setImdbLookupMovie({
+            id: 0,
+            title: omdbHit.Title,
+            year: omdbHit.Year,
+            rating: omdbHit.imdbRating ? (parseFloat(omdbHit.imdbRating) / 2).toFixed(1) : 'N/A',
+            posterPath: omdbHit.Poster !== 'N/A' ? omdbHit.Poster : null,
+            synopsis: omdbHit.Plot,
+            imdbId: omdbHit.imdbID,
+            mediaType: 'movie',
+          });
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [query]);
 
-  const loadHistory = async () => {
+  const noResults =
+    query.trim().length > 0 &&
+    !searchLoading &&
+    results.length === 0 &&
+    hdResults.length === 0 &&
+    !imdbLookupMovie;
+
+  const loadHistory = useCallback(async () => {
     try {
       const stored = await AsyncStorage.getItem('nexus_search_history');
-      if (stored) setRecentSearches(JSON.parse(stored));
+      if (stored !== null) {
+        setRecentSearches(JSON.parse(stored));
+      }
     } catch (e) {
       console.error('Failed to load search history', e);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadHistory();
+    }, [loadHistory])
+  );
 
   const saveHistory = async (history: string[]) => {
     try {
@@ -99,9 +154,11 @@ const SearchScreen = () => {
 
   const removeFromHistory = (itemToRemove: string) => {
     triggerSelection();
-    const newList = recentSearches.filter(item => item !== itemToRemove);
-    setRecentSearches(newList);
-    saveHistory(newList);
+    setRecentSearches((prev) => {
+      const newList = prev.filter((item) => item !== itemToRemove);
+      saveHistory(newList);
+      return newList;
+    });
   };
 
   const clearHistory = () => {
@@ -112,9 +169,11 @@ const SearchScreen = () => {
 
   const addToHistory = (item: string) => {
     if (!item.trim()) return;
-    const newList = [item, ...recentSearches.filter(i => i !== item)].slice(0, 10);
-    setRecentSearches(newList);
-    saveHistory(newList);
+    setRecentSearches((prev) => {
+      const newList = [item, ...prev.filter((i) => i !== item)].slice(0, 10);
+      saveHistory(newList);
+      return newList;
+    });
   };
 
   useEffect(() => {
@@ -141,21 +200,33 @@ const SearchScreen = () => {
       movie: {
         id: item.id,
         title: item.title || item.name,
-        year: releaseYear(item.release_date || item.first_air_date),
+        year: releaseYear(item.release_date || item.first_air_date) !== 'N/A'
+          ? releaseYear(item.release_date || item.first_air_date)
+          : (item.year || 'N/A'),
         duration: 'N/A',
-        rating: formatRating(item.vote_average),
-        genre: item.media_type === 'tv' ? 'TV Show' : 'Movie',
-        synopsis: item.overview,
-        posterPath: item.poster_path,
-        backdropPath: item.backdrop_path,
+        rating: item.rating || formatRating(item.vote_average || 0),
+        genre: 'Movie',
+        mediaType: 'movie',
+        imdbId: item.imdbId,
+        synopsis: item.overview || item.synopsis,
+        posterPath: item.poster_path ?? item.posterPath,
+        backdropPath: item.backdrop_path ?? item.posterPath,
       },
+    });
+  };
+
+  const navigateToHDPlayItem = (item: HDPlay4uItem) => {
+    triggerLight();
+    addToHistory(item.title);
+    navigation.navigate('MovieDetail', {
+      movie: hdplayItemToNavMovie(item),
     });
   };
 
   return (
     <View style={styles.container}>
       <LinearGradient
-        colors={['#1A1A1A', '#0F1116']}
+        colors={['#000000', '#000000']}
         style={StyleSheet.absoluteFill}
       />
       
@@ -226,12 +297,23 @@ const SearchScreen = () => {
                 </View>
                 <View style={styles.recentGrid}>
                   {recentSearches.map((item, index) => (
-                    <TouchableOpacity key={index} style={styles.recentItem} onPress={() => setQuery(item)}>
-                      <ThemeText style={styles.recentText}>{item}</ThemeText>
-                      <TouchableOpacity onPress={() => removeFromHistory(item)}>
-                        <X color="rgba(255,255,255,0.3)" size={14} />
+                    <View key={`${item}-${index}`} style={styles.recentItem}>
+                      <TouchableOpacity
+                        onPress={() => setQuery(item)}
+                        activeOpacity={0.75}
+                        style={styles.recentTextBtn}
+                      >
+                        <ThemeText style={styles.recentText}>{item}</ThemeText>
                       </TouchableOpacity>
-                    </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => removeFromHistory(item)}
+                        hitSlop={{ top: 10, bottom: 10, left: 8, right: 10 }}
+                        activeOpacity={0.7}
+                        style={styles.recentRemoveBtn}
+                      >
+                        <X color="rgba(255,255,255,0.75)" size={14} />
+                      </TouchableOpacity>
+                    </View>
                   ))}
                 </View>
               </View>
@@ -244,22 +326,76 @@ const SearchScreen = () => {
                  <ThemeText style={styles.sectionTitle}>{t('exploreCategories')}</ThemeText>
               </View>
               <View style={styles.genreGrid}>
-                {GENRES.map((genre, index) => (
+                {GENRES.map((genre) => (
                   <TouchableOpacity 
                     key={genre.id} 
                     style={styles.genreCard}
+                    activeOpacity={0.88}
                     onPress={() => navigation.navigate('MostPopular', { genre: t(genre.name), genreId: genre.id })}
                   >
-                    <Image source={{ uri: genre.image }} style={styles.genreImage} />
+                    <Image source={{ uri: genre.image }} style={styles.genreImage} resizeMode="cover" />
                     <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.8)']}
+                      colors={['rgba(0,0,0,0.08)', 'rgba(0,0,0,0.82)']}
                       style={styles.genreGradient}
                     />
-                    <ThemeText style={styles.genreName}>{t(genre.name)}</ThemeText>
+                    <View style={styles.genreTopRow}>
+                      <View style={[styles.genreDot, { backgroundColor: genre.color }]} />
+                      <BlurView intensity={40} tint="dark" style={styles.genreArrowCircle}>
+                        <ChevronRight color="#FFF" size={14} />
+                      </BlurView>
+                    </View>
+                    <View style={styles.genreBottom}>
+                      <ThemeText style={styles.genreName}>{t(genre.name)}</ThemeText>
+                      <ThemeText style={styles.genreSub}>Explore</ThemeText>
+                    </View>
                   </TouchableOpacity>
                 ))}
               </View>
             </View>
+
+            {/* Industries & Languages */}
+            {hdplayFilters.data?.industries && hdplayFilters.data.industries.length > 0 && (
+              <View style={styles.section}>
+                <View style={styles.sectionTitleRow}>
+                  <TrendingUp color={Colors.primary} size={20} />
+                  <ThemeText style={styles.sectionTitle}>Industries & Languages</ThemeText>
+                </View>
+                <View style={styles.recentGrid}>
+                  {hdplayFilters.data.industries.map((ind) => (
+                    <TouchableOpacity
+                      key={ind.slug}
+                      style={styles.recentItem}
+                      onPress={() =>
+                        navigation.navigate('MostPopular', {
+                          genre: ind.name,
+                          hdplay4uFilter: { kind: 'industry', slug: ind.slug, name: ind.name },
+                        })
+                      }
+                    >
+                      <ThemeText style={styles.recentText}>
+                        {ind.name} {ind.count ? `(${ind.count})` : ''}
+                      </ThemeText>
+                    </TouchableOpacity>
+                  ))}
+                  {(hdplayFilters.data.languages || []).slice(0, 8).map((lang) => (
+                    <TouchableOpacity
+                      key={lang.slug}
+                      style={styles.recentItem}
+                      onPress={() =>
+                        navigation.navigate('MostPopular', {
+                          genre: `${lang.name} Catalog`,
+                          hdplay4uFilter: { kind: 'lang', slug: lang.slug, name: lang.name },
+                        })
+                      }
+                    >
+                      <ThemeText style={styles.recentText}>
+                        {lang.name} {lang.count ? `(${lang.count})` : ''}
+                      </ThemeText>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            )}
           </Animated.View>
         ) : (
           <View style={styles.resultsContainer}>
@@ -281,6 +417,82 @@ const SearchScreen = () => {
               </Animated.View>
             ) : (
               <View>
+                {/* Exact IMDb ID Match */}
+                {imdbLookupMovie && (
+                  <View style={styles.section}>
+                    <View style={styles.sectionHeader}>
+                      <ThemeText style={styles.sectionTitleSmall}>IMDb Direct Match ({imdbLookupMovie.imdbId})</ThemeText>
+                    </View>
+                    <TouchableOpacity style={styles.resultCard} onPress={() => navigateToDetail(imdbLookupMovie)}>
+                      <Image
+                        source={{ uri: posterUrl(imdbLookupMovie.poster_path || imdbLookupMovie.posterPath) }}
+                        style={styles.resultPoster}
+                      />
+                      <View style={styles.resultInfo}>
+                        <ThemeText style={styles.resultTitle} numberOfLines={1}>
+                          {imdbLookupMovie.title || imdbLookupMovie.name}
+                        </ThemeText>
+                        <ThemeText style={styles.resultMeta}>
+                          {imdbLookupMovie.year || releaseYear(imdbLookupMovie.release_date || imdbLookupMovie.first_air_date)} • IMDb
+                        </ThemeText>
+                        <ThemeText style={styles.resultOverview} numberOfLines={2}>
+                          {imdbLookupMovie.overview || imdbLookupMovie.synopsis}
+                        </ThemeText>
+                      </View>
+                      <View style={styles.playIconCircle}>
+                        <ChevronRight color="#FFF" size={20} />
+                      </View>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* Streamable Movie Results */}
+                {hdResults.length > 0 && (
+                  <View style={styles.section}>
+                    <View style={styles.sectionHeader}>
+                      <ThemeText style={styles.sectionTitleSmall}>Now Streaming</ThemeText>
+                    </View>
+                    {hdResults.slice(0, 8).map((item, index) => (
+                      <TouchableOpacity
+                        key={item.link || `${item.title}-${index}`}
+                        style={styles.resultCard}
+                        onPress={() => navigateToHDPlayItem(item)}
+                      >
+                        <Image
+                          source={{ uri: posterUrl(item.image || item.backdrop) }}
+                          style={styles.resultPoster}
+                        />
+                        <View style={styles.resultInfo}>
+                          <ThemeText style={styles.resultTitle} numberOfLines={1}>{item.title}</ThemeText>
+                          <View style={styles.resultMetaRow}>
+                            <ThemeText style={[styles.resultMetaLabel, { color: Colors.primary }]}>
+                              Movie
+                            </ThemeText>
+                            {item.quality && (
+                              <>
+                                <ThemeText style={styles.resultMetaDot}>•</ThemeText>
+                                <ThemeText style={styles.resultMeta}>{item.quality}</ThemeText>
+                              </>
+                            )}
+                            {item.release_year && (
+                              <>
+                                <ThemeText style={styles.resultMetaDot}>•</ThemeText>
+                                <ThemeText style={styles.resultMeta}>{item.release_year}</ThemeText>
+                              </>
+                            )}
+                          </View>
+                          <ThemeText style={styles.resultOverview} numberOfLines={2}>
+                            {item.overview || (item.languages?.join(', ') || 'Click to watch')}
+                          </ThemeText>
+                        </View>
+                        <View style={styles.playIconCircle}>
+                          <ChevronRight color="#FFF" size={20} />
+                        </View>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+
                 {/* Actors Section */}
                 {actorResults.length > 0 && (
                   <View style={styles.section}>
@@ -356,13 +568,14 @@ const SearchScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.bg },
+  container: { flex: 1, backgroundColor: '#000000' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingBottom: 15,
     gap: 12,
+    backgroundColor: '#000000',
   },
   searchContainer: {
     flex: 1,
@@ -432,51 +645,100 @@ const styles = StyleSheet.create({
   recentItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 14,
-    gap: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    paddingLeft: 14,
+    paddingRight: 8,
+    paddingVertical: 6,
+    borderRadius: 999,
+    gap: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  recentTextBtn: {
+    paddingVertical: 4,
+    paddingRight: 4,
+  },
+  recentRemoveBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   recentText: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 14,
-    fontWeight: '500',
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 13,
+    fontWeight: '600',
   },
   genreGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 15,
+    gap: 14,
   },
   genreCard: {
-    width: (width - 55) / 2,
-    height: 110,
-    borderRadius: 20,
+    width: (width - 54) / 2,
+    height: 118,
+    borderRadius: 22,
     overflow: 'hidden',
     position: 'relative',
+    backgroundColor: '#141519',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
+    borderColor: 'rgba(255,255,255,0.18)',
   },
   genreImage: {
+    ...StyleSheet.absoluteFill,
     width: '100%',
     height: '100%',
   },
   genreGradient: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
+  },
+  genreTopRow: {
+    position: 'absolute',
+    top: 10,
+    left: 12,
+    right: 10,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  genreDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.55)',
+  },
+  genreArrowCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    overflow: 'hidden',
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+  },
+  genreBottom: {
+    position: 'absolute',
+    bottom: 12,
+    left: 14,
+    right: 14,
   },
   genreName: {
-    position: 'absolute',
-    bottom: 15,
-    left: 15,
     color: '#FFF',
     fontSize: 18,
     fontWeight: '900',
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 4,
+    letterSpacing: -0.3,
+  },
+  genreSub: {
+    color: Colors.primary,
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
   },
   resultsContainer: {
     paddingHorizontal: 20,

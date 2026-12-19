@@ -53,7 +53,7 @@ export const MOVIES = [
     badge: 'Free',
     badgeColor: '#00BFFF',
     genre: 'Action',
-    type: 'Series',
+    type: 'Movie',
     image: { uri: 'https://images.unsplash.com/photo-1626814026160-2237a95fc5a0?q=80&w=500&auto=format&fit=crop' },
     synopsis:
       'While navigating the complexities of romance, school and family, Archie and his gang face a string of mysterious events in their small town.',

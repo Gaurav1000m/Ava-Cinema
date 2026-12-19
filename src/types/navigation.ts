@@ -1,38 +1,48 @@
+export type MediaKind = 'movie';
+
+export type MovieNavPayload = {
+  id: number;
+  title: string;
+  year: string;
+  duration: string;
+  rating: string;
+  genre: string;
+  type?: string;
+  mediaType?: MediaKind;
+  imdbId?: string;
+  hdplay4uUrl?: string;
+  badge?: string;
+  badgeColor?: string;
+  synopsis?: string;
+  posterPath?: string | null;
+  backdropPath?: string | null;
+  image?: any;
+};
+
 export type RootStackParamList = {
-  Splash: undefined;
-  Welcome: undefined;
-  Login: undefined;
-  Signup: undefined;
-  ForgotPassword: undefined;
-  Verification: { email: string; type: 'signup' | 'reset' };
-  ResetPassword: { email: string; code: string };
-  AuthCompletion: { type: 'signup' | 'reset' };
   MainTabs: undefined;
   SearchEmpty: undefined;
   MovieDetail: {
-    movie: {
-      id: number;
-      title: string;
-      year: string;
-      duration: string;
-      rating: string;
-      genre: string;
-      type?: string;
-      badge?: string;
-      badgeColor?: string;
-      synopsis?: string;
-      posterPath?: string | null;
-      backdropPath?: string | null;
-      image?: any;
-    };
+    movie: MovieNavPayload;
   };
   Search: undefined;
   ActorProfile: { actorId: number; actorName?: string; actorImage?: string };
   Genre: undefined;
   Wishlist: undefined;
   Spotlight: undefined;
-  Trailer: { movieId?: number; movie?: any };
-  WatchMovie: { movieId: number; movie?: any };
-  MostPopular: { genre?: string; genreId?: number };
+  Trailer: { movieId?: number; mediaType?: MediaKind; movie?: any };
+  WatchMovie: {
+    movieId: number;
+    imdbId?: string;
+    mediaType?: MediaKind;
+    hdplay4uUrl?: string;
+    movie?: any;
+  };
+  MostPopular: {
+    genre?: string;
+    genreId?: number;
+    hdplay4uCategory?: 'home' | 'latest' | 'movies';
+    hdplay4uFilter?: { kind: 'industry' | 'lang' | 'genre'; slug: string; name: string };
+  };
   Notifications: undefined;
 };

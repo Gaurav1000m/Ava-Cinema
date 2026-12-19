@@ -4,14 +4,13 @@ import ThemeText from '../components/ThemeText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
-import { fetchPopular, fetchPopularTv, fetchByGenre, posterUrl, formatRating, releaseYear } from '../services/tmdb';
+import { fetchPopular, fetchByGenre, posterUrl, formatRating, releaseYear } from '../services/tmdb';
 
 const WishlistScreen = () => {
   const navigation = useNavigation<any>();
   const [activeTab, setActiveTab] = useState('Movies');
   
   const [movies, setMovies] = useState<any[]>([]);
-  const [series, setSeries] = useState<any[]>([]);
   const [anime, setAnime] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -19,13 +18,11 @@ const WishlistScreen = () => {
     const loadData = async () => {
       try {
         setLoading(true);
-        const [mRes, sRes, aRes] = await Promise.all([
+        const [mRes, aRes] = await Promise.all([
           fetchPopular(1),
-          fetchPopularTv(1),
           fetchByGenre(16, 1) // 16 is animation
         ]);
         setMovies(mRes.results);
-        setSeries(sRes.results);
         setAnime(aRes.results);
       } catch (err) {
         console.error('Failed to load favourites:', err);
@@ -38,7 +35,6 @@ const WishlistScreen = () => {
 
   const getActiveData = () => {
     if (activeTab === 'Movies') return movies;
-    if (activeTab === 'Series') return series;
     return anime;
   };
 
@@ -54,7 +50,7 @@ const WishlistScreen = () => {
 
       {/* Tabs */}
       <View style={styles.tabsContainer}>
-        {['Movies', 'Series', 'Anime'].map((tab) => {
+        {['Movies', 'Anime'].map((tab) => {
           const isActive = activeTab === tab;
           return (
             <TouchableOpacity
@@ -101,10 +97,11 @@ const WishlistScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#111111' },
+  container: { flex: 1, backgroundColor: '#000000' },
   header: {
     paddingHorizontal: 16,
     paddingVertical: 16,
+    backgroundColor: '#000000',
   },
   backBtn: {
     flexDirection: 'row',

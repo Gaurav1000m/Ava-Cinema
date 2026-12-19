@@ -30,16 +30,24 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
-import { 
-  fetchMovieDetail, 
-  fetchCredits, 
-  fetchSimilar, 
-  posterUrl, 
-  avatarUrl, 
-  releaseYear, 
-  formatRating, 
-  backdropUrl 
+import {
+  fetchMovieDetail,
+  fetchMovieExternalIds,
+  fetchCredits,
+  fetchSimilar,
+  findByImdbId,
+  posterUrl,
+  avatarUrl,
+  releaseYear,
+  formatRating,
+  backdropUrl,
 } from '../services/tmdb';
+import {
+  fetchHDPlayDetails,
+  buildHDPlayUrl,
+  HDPlay4uDetailsResponse,
+} from '../services/hdplay4u';
+import { fetchIMDbEnrichedData, IMDbEnrichedData } from '../services/imdb';
 import { useWatchlist } from '../context/WatchlistContext';
 import { useLanguage } from '../context/LanguageContext';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
@@ -64,15 +72,21 @@ const MovieDetailScreen = () => {
   const { t } = useLanguage();
   
   const initialMovie = route.params?.movie;
-  const movieId = initialMovie?.id;
+  const initialMovieId = initialMovie?.id;
+  const initialMediaType = 'movie' as const;
 
   const [movieDetail, setMovieDetail] = useState<any>(initialMovie);
+  const [resolvedTmdbId, setResolvedTmdbId] = useState<number>(initialMovieId);
+  const [resolvedImdbId, setResolvedImdbId] = useState<string | undefined>(initialMovie?.imdbId);
+  const [hdplayDetail, setHdplayDetail] = useState<HDPlay4uDetailsResponse | null>(null);
+  const [imdbData, setImdbData] = useState<IMDbEnrichedData | null>(null);
   const [cast, setCast] = useState<any[]>([]);
   const [similar, setSimilar] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [optionsVisible, setOptionsVisible] = useState(false);
 
+  const movieId = resolvedTmdbId || initialMovieId;
   const isSaved = isInWatchlist(movieId);
   const isWatchedMovie = isWatched(movieId);
 
@@ -85,10 +99,28 @@ const MovieDetailScreen = () => {
       addToWatchlist({
         id: movieId,
         title: movieDetail?.title || initialMovie?.title,
-        poster_path: movieDetail?.poster_path || initialMovie?.poster_path,
-        vote_average: movieDetail?.vote_average || initialMovie?.vote_average,
-        release_date: movieDetail?.release_date || initialMovie?.release_date,
-        overview: movieDetail?.overview || initialMovie?.overview,
+        poster_path:
+          movieDetail?.poster_path ||
+          hdplayDetail?.poster ||
+          initialMovie?.poster_path ||
+          initialMovie?.posterPath ||
+          '',
+        vote_average:
+          movieDetail?.vote_average ??
+          (initialMovie?.vote_average ||
+            (initialMovie?.rating && !isNaN(parseFloat(initialMovie.rating))
+              ? parseFloat(initialMovie.rating) * 2
+              : 0)),
+        release_date:
+          movieDetail?.release_date ||
+          hdplayDetail?.release_date ||
+          initialMovie?.release_date ||
+          initialMovie?.year ||
+          '',
+        overview: movieDetail?.overview || hdplayDetail?.synopsis || initialMovie?.overview || initialMovie?.synopsis,
+        imdbId: resolvedImdbId || hdplayDetail?.imdb_id || initialMovie?.imdbId,
+        hdplay4uUrl: initialMovie?.hdplay4uUrl || hdplayDetail?.url,
+        media_type: 'movie',
       });
     }
   };
@@ -98,11 +130,12 @@ const MovieDetailScreen = () => {
     try {
       const movieTitle = movieDetail?.title || initialMovie?.title || 'this movie';
       const shareUrl = `https://www.themoviedb.org/movie/${movieId}`;
-      const message = `Check out "${movieTitle}" on Ava Devloped by Gaurav Tanwar!\n\n${movieDetail?.overview?.slice(0, 100) || ''}...\n\nWatch here: ${shareUrl}`;
+      const appDownloadUrl = 'https://github.com/Gaurav1000m/Ava-Cinema/releases';
+      const message = `Check out "${movieTitle}" on AVA Cinema!\n\n${movieDetail?.overview?.slice(0, 100) || ''}...\n\nWatch here: ${shareUrl}\nDownload AVA App: ${appDownloadUrl}`;
       
       await Share.share({
         message,
-        url: shareUrl,
+        url: appDownloadUrl,
         title: movieTitle,
       });
       
@@ -138,33 +171,111 @@ const MovieDetailScreen = () => {
     try {
       setLoading(true);
       setError(null);
-      const [detailRes, creditsRes, similarRes] = await Promise.all([
-        fetchMovieDetail(movieId).catch((err) => { throw err; }),
-        fetchCredits(movieId).catch(() => null),
-        fetchSimilar(movieId).catch(() => null),
-      ]);
-      
-      if (detailRes) setMovieDetail(detailRes);
-      if (creditsRes?.cast) setCast(creditsRes.cast.slice(0, 10));
+
+      let tmdbId = initialMovieId;
+      let imdbId = initialMovie?.imdbId;
+      let hdData: HDPlay4uDetailsResponse | null = null;
+
+      if (initialMovie?.hdplay4uUrl) {
+        hdData = await fetchHDPlayDetails(initialMovie.hdplay4uUrl).catch(() => null);
+        if (hdData) {
+          setHdplayDetail(hdData);
+          if (hdData.tmdb_id) tmdbId = hdData.tmdb_id;
+          if (hdData.imdb_id) imdbId = hdData.imdb_id;
+        }
+      }
+
+      if (!tmdbId && imdbId) {
+        const found = await findByImdbId(imdbId).catch(() => null);
+        const hit = found?.movie_results?.[0];
+        if (hit?.id) tmdbId = hit.id;
+      }
+
+      setResolvedTmdbId(tmdbId);
+
+      const [detailRes, creditsRes, similarRes, extIdsRes] = tmdbId
+        ? await Promise.all([
+            fetchMovieDetail(tmdbId).catch(() => null),
+            fetchCredits(tmdbId).catch(() => null),
+            fetchSimilar(tmdbId).catch(() => null),
+            fetchMovieExternalIds(tmdbId).catch(() => null),
+          ])
+        : [null, null, null, null];
+
+      if (extIdsRes?.imdb_id && !imdbId) {
+        imdbId = extIdsRes.imdb_id;
+      }
+      if (imdbId) {
+        setResolvedImdbId(imdbId);
+      }
+
+      if (detailRes) {
+        setMovieDetail(detailRes);
+      } else if (!hdData && !initialMovie) {
+        throw new Error('Failed to load movie details');
+      }
+
+      if (creditsRes?.cast) {
+        setCast(creditsRes.cast.slice(0, 12));
+      } else if (hdData?.cast) {
+        setCast(
+          hdData.cast.slice(0, 12).map((c, idx) => ({
+            id: idx + 1,
+            name: c.name,
+            character: c.character || '',
+            profile_path: c.profile_url || null,
+          }))
+        );
+      }
+
       if (similarRes?.results) setSimilar(similarRes.results.slice(0, 10));
+
+      // Fetch direct stream details (if not already loaded) & OMDb/IMDb enrichment in parallel
+      const titleForLookup = detailRes?.title || hdData?.title || initialMovie?.title;
+      const yearForLookup = releaseYear(detailRes?.release_date || hdData?.release_date || initialMovie?.year);
+
+      const [hdFallback, enrichedImdb] = await Promise.all([
+        !hdData && imdbId
+          ? fetchHDPlayDetails(buildHDPlayUrl(imdbId)).catch(() => null)
+          : Promise.resolve(null),
+        fetchIMDbEnrichedData({
+          imdbId,
+          title: titleForLookup,
+          year: yearForLookup,
+          mediaType: 'movie',
+        }).catch(() => null),
+      ]);
+
+      if (hdFallback) setHdplayDetail(hdFallback);
+      if (enrichedImdb) {
+        setImdbData(enrichedImdb);
+        if (enrichedImdb.imdbId && !imdbId) {
+          setResolvedImdbId(enrichedImdb.imdbId);
+        }
+      }
     } catch (error: any) {
-      console.error("Failed to load movie details", error);
-      setError(error.message || "Failed to load movie details");
+      console.error('Failed to load movie details', error);
+      setError(error.message || 'Failed to load movie details');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!movieId) return;
+    if (!initialMovieId && !initialMovie?.hdplay4uUrl && !initialMovie?.imdbId) return;
     loadData();
-  }, [movieId]);
+  }, [initialMovieId, initialMovie?.hdplay4uUrl, initialMovie?.imdbId]);
 
-  const rating = formatRating(movieDetail?.vote_average || initialMovie?.vote_average || 0);
-  const year = releaseYear(movieDetail?.release_date || initialMovie?.release_date);
-  const runtime = movieDetail?.runtime 
-    ? `${Math.floor(movieDetail.runtime / 60)}h ${movieDetail.runtime % 60}m` 
-    : '2h 15m';
+  const rating = movieDetail?.vote_average
+    ? formatRating(movieDetail.vote_average)
+    : initialMovie?.rating || (hdplayDetail?.rating ? String(hdplayDetail.rating) : 'N/A');
+  const year = releaseYear(movieDetail?.release_date || hdplayDetail?.release_date) !== 'N/A'
+    ? releaseYear(movieDetail?.release_date || hdplayDetail?.release_date)
+    : (initialMovie?.year || 'N/A');
+  const runtimeMinutes = movieDetail?.runtime || hdplayDetail?.runtime_minutes;
+  const runtime = runtimeMinutes
+    ? `${Math.floor(runtimeMinutes / 60)}h ${runtimeMinutes % 60}m`
+    : (initialMovie?.duration && initialMovie.duration !== 'N/A' ? initialMovie.duration : 'N/A');
 
   if (loading && !movieDetail) {
     return (
@@ -185,7 +296,7 @@ const MovieDetailScreen = () => {
   return (
     <View style={styles.container}>
       <LinearGradient
-        colors={[Colors.surface, Colors.bg]}
+        colors={['#000000', '#000000']}
         style={StyleSheet.absoluteFill}
       />
       
@@ -194,21 +305,21 @@ const MovieDetailScreen = () => {
         contentContainerStyle={styles.scrollContent}
       >
         {/* Immersive Backdrop */}
-         <View style={[styles.backdropContainer, { height: 720 }]}>
+         <View style={[styles.backdropContainer, { height: 590 }]}>
             <Image 
-              source={{ uri: backdropUrl(movieDetail?.backdrop_path || movieDetail?.poster_path) }} 
+              source={{ uri: backdropUrl(movieDetail?.backdrop_path || hdplayDetail?.backdrop || movieDetail?.poster_path || initialMovie?.backdropPath || initialMovie?.posterPath) }} 
               style={styles.backdropImage} 
             />
             <LinearGradient
-              colors={['rgba(15,17,22,0.1)', 'rgba(15,17,22,0.5)', '#0F1116']}
+              colors={['rgba(0,0,0,0.18)', 'rgba(0,0,0,0.68)', '#000000']}
               style={styles.backdropGradient}
             />
            
            {/* Centered Poster Card */}
-           <View style={[styles.centeredPosterContainer, { top: 150 }]}>
+           <View style={[styles.centeredPosterContainer, { top: Math.max(insets.top + 56, 96) }]}>
               <Animated.View entering={FadeInDown.delay(200).springify()} style={styles.posterWrapper}>
                  <Image 
-                   source={{ uri: posterUrl(movieDetail?.poster_path || movieDetail?.backdrop_path) }} 
+                   source={{ uri: posterUrl(movieDetail?.poster_path || hdplayDetail?.poster || initialMovie?.posterPath || movieDetail?.backdrop_path) }} 
                    style={styles.mainPoster} 
                  />
               </Animated.View>
@@ -254,7 +365,13 @@ const MovieDetailScreen = () => {
              onPress={() => {
                triggerLight();
                addToHistory(movieDetail || initialMovie);
-               navigation.navigate('WatchMovie', { movieId });
+               navigation.navigate('WatchMovie', {
+                 movieId,
+                 imdbId: resolvedImdbId || hdplayDetail?.imdb_id || imdbData?.imdbId,
+                 mediaType: initialMediaType,
+                 hdplay4uUrl: initialMovie?.hdplay4uUrl || hdplayDetail?.url,
+                 movie: movieDetail || initialMovie,
+               });
              }}
              activeOpacity={0.8}
            >
@@ -263,12 +380,14 @@ const MovieDetailScreen = () => {
                 style={styles.playBtnGradient}
               >
                  <Play color="#FFF" size={20} fill="#FFF" />
-                 <ThemeText style={styles.playBtnText}>{t('watchMovie')} </ThemeText>
+                 <ThemeText style={styles.playBtnText}>
+                   {t('watchMovie')}{' '}
+                 </ThemeText>
               </LinearGradient>
            </TouchableOpacity>
 
            <View style={styles.actionGrid}>
-              <TouchableOpacity style={styles.actionGridItem} onPress={() => navigation.navigate('Trailer', { movieId })}>
+              <TouchableOpacity style={styles.actionGridItem} onPress={() => navigation.navigate('Trailer', { movieId, mediaType: initialMediaType, movie: movieDetail || initialMovie })}>
                  <BlurView intensity={15} tint="dark" style={styles.actionGridBlur}>
                     <Play color="#FFF" size={18} />
                     <ThemeText style={styles.actionGridText}>{t('trailer')}</ThemeText>
@@ -291,6 +410,81 @@ const MovieDetailScreen = () => {
            </View>
         </View>
 
+        {/* IMDb, OMDb & Stream Intelligence Card */}
+        {(imdbData || hdplayDetail) && (
+          <View style={styles.multiApiCard}>
+            <View style={styles.multiApiHeader}>
+              <ThemeText style={styles.multiApiTitle}>IMDb · OMDb · Stream Info</ThemeText>
+              {resolvedImdbId && (
+                <TouchableOpacity
+                  onPress={() => Linking.openURL(`https://www.imdb.com/title/${resolvedImdbId}/`)}
+                  style={styles.imdbLinkBadge}
+                >
+                  <ThemeText style={styles.imdbLinkText}>IMDb {resolvedImdbId}</ThemeText>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <View style={styles.scoresRow}>
+              {imdbData?.imdbRating && (
+                <View style={styles.scoreBox}>
+                  <ThemeText style={styles.scoreValue}>★ {imdbData.imdbRating}/10</ThemeText>
+                  <ThemeText style={styles.scoreLabel}>
+                    IMDb {imdbData.imdbVotes ? `(${imdbData.imdbVotes})` : ''}
+                  </ThemeText>
+                </View>
+              )}
+              {imdbData?.rottenTomatoes && (
+                <View style={styles.scoreBox}>
+                  <ThemeText style={[styles.scoreValue, { color: '#FF453A' }]}>{imdbData.rottenTomatoes}</ThemeText>
+                  <ThemeText style={styles.scoreLabel}>Rotten Tomatoes</ThemeText>
+                </View>
+              )}
+              {imdbData?.metascore && (
+                <View style={styles.scoreBox}>
+                  <ThemeText style={[styles.scoreValue, { color: '#32D74B' }]}>{imdbData.metascore}</ThemeText>
+                  <ThemeText style={styles.scoreLabel}>Metascore</ThemeText>
+                </View>
+              )}
+              {hdplayDetail?.qualities && hdplayDetail.qualities.length > 0 && (
+                <View style={styles.scoreBox}>
+                  <ThemeText style={[styles.scoreValue, { color: Colors.primary }]}>
+                    {hdplayDetail.qualities[hdplayDetail.qualities.length - 1]}
+                  </ThemeText>
+                  <ThemeText style={styles.scoreLabel}>Stream Quality</ThemeText>
+                </View>
+              )}
+            </View>
+
+            {(imdbData?.rated || imdbData?.boxOffice || imdbData?.awards || hdplayDetail?.languages?.length) && (
+              <View style={styles.extraMetaList}>
+                {imdbData?.rated && (
+                  <ThemeText style={styles.extraMetaItem}>Rated: {imdbData.rated}</ThemeText>
+                )}
+                {imdbData?.director && (
+                  <ThemeText style={styles.extraMetaItem}>Director: {imdbData.director}</ThemeText>
+                )}
+                {imdbData?.boxOffice && (
+                  <ThemeText style={styles.extraMetaItem}>Box Office: {imdbData.boxOffice}</ThemeText>
+                )}
+                {imdbData?.awards && (
+                  <ThemeText style={styles.extraMetaItem}>Awards: {imdbData.awards}</ThemeText>
+                )}
+                {imdbData?.tvmaze?.network && (
+                  <ThemeText style={styles.extraMetaItem}>
+                    Network: {imdbData.tvmaze.network} {imdbData.tvmaze.status ? `(${imdbData.tvmaze.status})` : ''}
+                  </ThemeText>
+                )}
+                {hdplayDetail?.languages && hdplayDetail.languages.length > 0 && (
+                  <ThemeText style={styles.extraMetaItem}>
+                    Audio: {hdplayDetail.languages.join(', ')}
+                  </ThemeText>
+                )}
+              </View>
+            )}
+          </View>
+        )}
+
         {/* Storyline */}
         <View style={styles.section}>
            <ThemeText style={styles.sectionTitle}>{t('storyline')}</ThemeText>
@@ -303,9 +497,6 @@ const MovieDetailScreen = () => {
         <View style={styles.section}>
            <View style={styles.sectionHeader}>
               <ThemeText style={styles.sectionTitle}>{t('cast')}</ThemeText>
-              <TouchableOpacity>
-                 <ThemeText style={styles.viewAll}>{t('viewAll')}</ThemeText>
-              </TouchableOpacity>
            </View>
            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.castList}>
               {cast.map((actor) => (
@@ -450,11 +641,11 @@ const MovieDetailScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.bg },
+  container: { flex: 1, backgroundColor: '#000000' },
   scrollContent: { paddingBottom: 50 },
   backdropContainer: {
     width: '100%',
-    height: 720,
+    height: 590,
     position: 'relative',
   },
   backdropImage: {
@@ -463,11 +654,11 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   backdropGradient: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   backdropInfo: {
     position: 'absolute',
-    bottom: 40,
+    bottom: 16,
     left: 0,
     right: 0,
     paddingHorizontal: 20,
@@ -482,8 +673,8 @@ const styles = StyleSheet.create({
     zIndex: 5,
   },
   posterWrapper: {
-    width: width * 0.68, 
-    height: (width * 0.68) * 1.5,
+    width: Math.min(width * 0.56, 235), 
+    height: Math.min(width * 0.56, 235) * 1.48,
     borderRadius: 24,
     overflow: 'hidden',
     borderWidth: 1,
@@ -577,17 +768,19 @@ const styles = StyleSheet.create({
   },
   mainActionContainer: {
     paddingHorizontal: 25,
-    marginTop: 25,
-    gap: 15,
+    marginTop: 10,
+    gap: 12,
   },
   watchMovieBtn: {
-    height: 64,
-    borderRadius: 22,
+    height: 56,
+    borderRadius: 999,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
     shadowColor: Colors.primary,
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.4,
-    shadowRadius: 15,
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
     elevation: 8,
   },
   actionGrid: {
@@ -596,9 +789,12 @@ const styles = StyleSheet.create({
   },
   actionGridItem: {
     flex: 1,
-    height: 54,
-    borderRadius: 16,
+    height: 52,
+    borderRadius: 999,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
   actionGridBlur: {
     flex: 1,
@@ -648,11 +844,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
     marginBottom: 15,
-  },
-  viewAll: {
-    color: Colors.primary,
-    fontSize: 13,
-    fontWeight: '700',
   },
   description: {
     color: 'rgba(255,255,255,0.5)',
@@ -753,23 +944,24 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.3)',
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.22)',
   },
   modalOverlay: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'transparent',
   },
   bottomSheet: {
-    backgroundColor: 'rgba(15, 17, 22, 0.95)',
+    backgroundColor: 'rgba(5, 6, 8, 0.96)',
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
     padding: 24,
     paddingBottom: Platform.OS === 'ios' ? 40 : 24,
     borderTopWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.14)',
   },
   sheetHandle: {
     width: 40,
@@ -824,6 +1016,77 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.5)',
     fontSize: 15,
     fontWeight: '700',
+  },
+  multiApiCard: {
+    marginHorizontal: 25,
+    marginTop: 24,
+    padding: 16,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  multiApiHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  multiApiTitle: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  imdbLinkBadge: {
+    backgroundColor: '#F5C518',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  imdbLinkText: {
+    color: '#000',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  scoresRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  scoreBox: {
+    minWidth: 100,
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
+  scoreValue: {
+    color: '#FFD700',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  scoreLabel: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  extraMetaList: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.06)',
+    gap: 4,
+  },
+  extraMetaItem: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 12,
+    fontWeight: '500',
+    lineHeight: 18,
   },
 });
 

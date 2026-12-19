@@ -90,11 +90,12 @@ const GenreScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#111111' },
+  container: { flex: 1, backgroundColor: '#000000' },
   header: {
     paddingHorizontal: 16,
     paddingVertical: 16,
     flexDirection: 'row',
+    backgroundColor: '#000000',
   },
   backBtn: {
     padding: 4,

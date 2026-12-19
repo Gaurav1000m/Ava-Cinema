@@ -14,8 +14,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ChevronLeft, TrendingUp, Star as StarIcon, Award, Grid, List, Filter } from 'lucide-react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
-import { usePopular, useTopRated, useTrending, useByGenre, useBollywood } from '../hooks/useTMDB';
+import { usePopular, useTopRated, useTrending, useByGenre, useBollywood, useHDPlayHome, useHDPlayLatest, useHDPlayMovies } from '../hooks/useTMDB';
 import { posterUrl, releaseYear, formatRating, backdropUrl } from '../services/tmdb';
+import { hdplayItemToNavMovie, HDPlay4uItem } from '../services/hdplay4u';
 import { TMDBMovie } from '../types/tmdb';
 import { MovieRowSkeleton } from '../components/Skeleton';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -36,7 +37,7 @@ const MostPopularScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const insets = useSafeAreaInsets();
-  const { genre, genreId } = route.params || {};
+  const { genre, genreId, hdplay4uCategory, hdplay4uFilter } = route.params || {};
   
   const [activeTabIndex, setActiveTabIndex] = useState(0);
   const [isGrid, setIsGrid] = useState(true);
@@ -47,18 +48,50 @@ const MostPopularScreen = () => {
   const byGenre   = useByGenre(genreId || 0);
   const bollywood = useBollywood();
 
-  const isBollywood = genre === 'Bollywood';
-  const isGenreMode = !!genreId || isBollywood;
-  
-  const current = isBollywood 
-    ? bollywood 
-    : isGenreMode 
-      ? byGenre 
-      : [trending, topRated, popular][activeTabIndex];
-      
-  const movies = current.data?.results ?? [];
+  const hdLatest = useHDPlayLatest();
+  const hdMovies = useHDPlayMovies();
+  const hdFiltered = useHDPlayHome(
+    hdplay4uFilter
+      ? { [hdplay4uFilter.kind]: hdplay4uFilter.slug }
+      : {}
+  );
 
-  const navigateToDetail = (movie: TMDBMovie) =>
+  const isHDPlayMode = !!hdplay4uCategory || !!hdplay4uFilter;
+  const isBollywood = genre === 'Bollywood';
+  const isGenreMode = !!genreId || isBollywood || isHDPlayMode;
+
+  const currentHDPlay = hdplay4uFilter
+    ? hdFiltered
+    : hdplay4uCategory === 'latest'
+      ? hdLatest
+      : hdplay4uCategory === 'movies'
+        ? hdMovies
+        : hdLatest;
+
+  const tmdbCurrent = isBollywood
+    ? bollywood
+    : isGenreMode
+      ? byGenre
+      : [trending, topRated, popular][activeTabIndex];
+
+  const current = isHDPlayMode ? currentHDPlay : tmdbCurrent;
+
+  const movies: any[] = isHDPlayMode
+    ? (currentHDPlay.data?.sections?.[0]?.items ?? []).filter(
+        (item: any) => item.type !== 'series' && !item.link?.includes('/series/')
+      )
+    : (tmdbCurrent.data?.results ?? []).filter(
+        (item: any) => item.media_type !== 'tv'
+      );
+
+  const navigateToDetail = (item: any) => {
+    if (isHDPlayMode) {
+      navigation.navigate('MovieDetail', {
+        movie: hdplayItemToNavMovie(item as HDPlay4uItem),
+      });
+      return;
+    }
+    const movie = item as TMDBMovie;
     navigation.navigate('MovieDetail', {
       movie: {
         id: movie.id,
@@ -72,44 +105,55 @@ const MostPopularScreen = () => {
         backdropPath: movie.backdrop_path,
       },
     });
+  };
 
-  const renderMovieItem = ({ item, index }: { item: TMDBMovie, index: number }) => (
-    <Animated.View 
-      entering={FadeInDown.delay(index * 50)}
-      style={isGrid ? styles.gridItem : styles.listItem}
-    >
-      <TouchableOpacity 
-        activeOpacity={0.85} 
-        onPress={() => navigateToDetail(item)}
-        style={styles.card}
+  const renderMovieItem = ({ item, index }: { item: any, index: number }) => {
+    const imgPath = item.poster_path || item.backdrop_path || item.image || item.backdrop;
+    const itemYear = item.release_year || releaseYear(item.release_date);
+    const rawRating = item.vote_average
+      ? formatRating(item.vote_average)
+      : item.rating
+        ? (parseFloat(String(item.rating)) > 5 ? (parseFloat(String(item.rating)) / 2).toFixed(1) : String(item.rating))
+        : 'HD';
+
+    return (
+      <Animated.View
+        entering={FadeInDown.delay(index * 50)}
+        style={isGrid ? styles.gridItem : styles.listItem}
       >
-        <Image 
-          source={{ uri: posterUrl(item.poster_path || item.backdrop_path) }} 
-          style={isGrid ? styles.gridPoster : styles.listPoster} 
-        />
-        <LinearGradient
-          colors={['transparent', 'rgba(15, 17, 22, 0.95)']}
-          style={styles.cardGradient}
-        />
-        <View style={styles.cardInfo}>
-          <ThemeText style={styles.movieTitle} numberOfLines={1}>{item.title}</ThemeText>
-          <View style={styles.metaRow}>
-             <ThemeText style={styles.metaText}>{releaseYear(item.release_date)}</ThemeText>
-             <View style={styles.dot} />
-             <View style={styles.ratingRow}>
-                <StarIcon color="#FFD700" size={12} fill="#FFD700" />
-                <ThemeText style={styles.ratingText}>{formatRating(item.vote_average)}</ThemeText>
-             </View>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => navigateToDetail(item)}
+          style={styles.card}
+        >
+          <Image
+            source={{ uri: posterUrl(imgPath) }}
+            style={isGrid ? styles.gridPoster : styles.listPoster}
+          />
+          <LinearGradient
+            colors={['transparent', 'rgba(15, 17, 22, 0.95)']}
+            style={styles.cardGradient}
+          />
+          <View style={styles.cardInfo}>
+            <ThemeText style={styles.movieTitle} numberOfLines={1}>{item.title}</ThemeText>
+            <View style={styles.metaRow}>
+               <ThemeText style={styles.metaText}>{itemYear}</ThemeText>
+               <View style={styles.dot} />
+               <View style={styles.ratingRow}>
+                  <StarIcon color="#FFD700" size={12} fill="#FFD700" />
+                  <ThemeText style={styles.ratingText}>{rawRating}</ThemeText>
+               </View>
+            </View>
           </View>
-        </View>
-      </TouchableOpacity>
-    </Animated.View>
-  );
+        </TouchableOpacity>
+      </Animated.View>
+    );
+  };
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom']}>
       <LinearGradient
-        colors={['#1A1A1A', '#0F1116']}
+        colors={['#000000', '#000000']}
         style={StyleSheet.absoluteFill}
       />
       
@@ -159,32 +203,33 @@ const MostPopularScreen = () => {
 
       {current.loading ? (
         <View style={styles.loader}>
-          <ActivityIndicator color="#A78BFF" size="large" />
+          <ActivityIndicator color={Colors.primary} size="large" />
         </View>
       ) : (
         <FlatList
           data={movies}
           renderItem={renderMovieItem}
-          keyExtractor={(item) => item.id.toString()}
+          keyExtractor={(item, index) => String(item.link || item.id || index)}
           numColumns={isGrid ? 2 : 1}
           key={isGrid ? 'grid' : 'list'}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 30 }]}
           showsVerticalScrollIndicator={false}
           columnWrapperStyle={isGrid ? styles.columnWrapper : null}
         />
       )}
-    </View>
+    </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0F1116' },
+  container: { flex: 1, backgroundColor: '#000000' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingBottom: 20,
+    paddingBottom: 18,
     gap: 15,
+    backgroundColor: '#000000',
   },
   backBtn: { zIndex: 10 },
   circleBtn: {
@@ -194,14 +239,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.22)',
   },
   titleContainer: { flex: 1 },
   subtitle: {
-    color: '#A78BFF',
+    color: Colors.primary,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
     textTransform: 'uppercase',
     letterSpacing: 1,
   },
@@ -233,7 +279,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   activeTab: {
-    backgroundColor: 'rgba(167, 139, 255, 0.3)',
+    backgroundColor: Colors.primary,
   },
   tabLabel: {
     color: 'rgba(255,255,255,0.4)',
@@ -277,7 +323,7 @@ const styles = StyleSheet.create({
     height: 200,
   },
   cardGradient: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   cardInfo: {
     position: 'absolute',

@@ -1,13 +1,17 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import { View, StyleSheet, Image, Dimensions, TouchableOpacity, Platform } from 'react-native';
-import Carousel from 'react-native-reanimated-carousel';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Carousel } from 'react-native-reanimated-carousel';
 import { TMDBMovie } from '../types/tmdb';
 import { posterUrl } from '../services/tmdb';
 import ThemeText from './ThemeText';
 import { LinearGradient } from 'expo-linear-gradient';
-import { interpolate, Extrapolate } from 'react-native-reanimated';
+import { interpolate, Extrapolation } from 'react-native-reanimated';
 
 const { width } = Dimensions.get('window');
+const carouselWidth = Math.min(width, 900);
+const cardWidth = Math.min(width * 0.72, 300);
+const cardHeight = cardWidth * 1.48;
 
 interface Props {
   data: TMDBMovie[];
@@ -16,8 +20,17 @@ interface Props {
 }
 
 const HeroSlider = ({ data, onSelect, onIndexChange }: Props) => {
-  const itemWidth = width * 0.72;
-  const itemHeight = itemWidth * 1.5;
+  const itemWidth = cardWidth;
+  const itemHeight = cardHeight;
+  const [autoplay, setAutoplay] = useState(true);
+
+  useEffect(() => {
+    AsyncStorage.getItem('ava_autoplay')
+      .then((val) => {
+        if (val !== null) setAutoplay(val === 'true');
+      })
+      .catch(() => {});
+  }, []);
 
   const customAnimation = useCallback((value: number) => {
     'worklet';
@@ -26,28 +39,28 @@ const HeroSlider = ({ data, onSelect, onIndexChange }: Props) => {
       value,
       [-1, 0, 1],
       [0.88, 1, 0.88],
-      Extrapolate.CLAMP
+      Extrapolation.CLAMP
     );
 
     const translateX = interpolate(
       value,
       [-1, 0, 1],
-      [-width * 0.70, 0, width * 0.70],
-      Extrapolate.CLAMP
+      [-cardWidth * 0.95, 0, cardWidth * 0.95],
+      Extrapolation.CLAMP
     );
 
     const rotateY = interpolate(
       value,
       [-1, 0, 1],
       [28, 0, -28],
-      Extrapolate.CLAMP
+      Extrapolation.CLAMP
     );
 
     const opacity = interpolate(
       value,
       [-1.5, -1, 0, 1, 1.5],
       [0, 0.9, 1, 0.9, 0],
-      Extrapolate.CLAMP
+      Extrapolation.CLAMP
     );
 
     return {
@@ -67,16 +80,15 @@ const HeroSlider = ({ data, onSelect, onIndexChange }: Props) => {
   return (
     <View style={styles.container}>
       <Carousel
-        width={width}
-        height={itemHeight + 40}
+        itemSize={carouselWidth}
         data={data}
-        autoPlay={true}
-        autoPlayInterval={4000}
+        autoplay={autoplay}
+        autoplayInterval={4000}
         onSnapToItem={onIndexChange}
-        customAnimation={customAnimation}
-        scrollAnimationDuration={1000}
+        itemAnimation={customAnimation}
         style={{
-          width: width,
+          width: carouselWidth,
+          height: itemHeight + 40,
           justifyContent: 'center',
           alignItems: 'center',
         }}
@@ -123,14 +135,14 @@ const styles = StyleSheet.create({
     overflow: 'visible',
   },
   cardContainer: {
-    width: width,
+    width: carouselWidth,
     alignItems: 'center',
     justifyContent: 'center',
     paddingTop: 10,
   },
   cardShadow: {
-    width: width * 0.72,
-    height: (width * 0.72) * 1.5,
+    width: cardWidth,
+    height: cardHeight,
     borderRadius: 32,
     backgroundColor: '#1A1A1A',
     shadowColor: '#000',
