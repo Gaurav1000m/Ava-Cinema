@@ -55,6 +55,7 @@ import { APP_VERSION, checkAppUpdates, AppUpdateInfo } from '../services/appUpda
 import AppUpdateModal from '../components/AppUpdateModal';
 import CustomAlertModal, { AlertVariant, CustomAlertButton } from '../components/CustomAlertModal';
 import ReportIssueModal from '../components/ReportIssueModal';
+import TelegramJoinModal from '../components/TelegramJoinModal';
 import { safeGoBack } from '../utils/navigation';
 import BorderGlow from '../components/BorderGlow';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -261,6 +262,7 @@ const ProfileScreen = () => {
     {
       title: t('supportAbout'),
       items: [
+        { id: 'telegram_channels', icon: Send, label: 'Telegram Channels' },
         { id: 'help', icon: Headset, label: t('helpCenter') },
         { id: 'check_update', icon: ArrowUpCircle, label: t('checkUpdates') },
         { id: 'about', icon: Info, label: t('aboutAva') },
@@ -283,6 +285,7 @@ const ProfileScreen = () => {
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [updateModalVisible, setUpdateModalVisible] = useState(false);
   const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [telegramModalVisible, setTelegramModalVisible] = useState(false);
   const [alertState, setAlertState] = useState<{
     visible: boolean;
     title: string;
@@ -474,6 +477,8 @@ const ProfileScreen = () => {
   const handleItemPress = (item: any) => {
     if (item.id === 'check_update') {
       handleCheckUpdate();
+    } else if (item.id === 'telegram_channels') {
+      setTelegramModalVisible(true);
     } else if (item.route) {
       navigation.navigate(item.route);
     } else if (item.id) {
@@ -978,6 +983,11 @@ const ProfileScreen = () => {
         visible={reportModalVisible}
         reporterName={displayName}
         onClose={() => setReportModalVisible(false)}
+      />
+
+      <TelegramJoinModal
+        visible={telegramModalVisible}
+        onClose={() => setTelegramModalVisible(false)}
       />
 
       <Modal

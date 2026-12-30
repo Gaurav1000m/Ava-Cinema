@@ -260,7 +260,7 @@ export const useSearch = (query: string, debounceMs = 400) => {
   return { data, hdplayData, loading, error };
 };
 
-// ─── Combined home hook (lazy-loaded by active section) ─────────────────────
+// ─── Combined home hook (instant active section + background prefetch cache) ─
 export const useHomeData = (activeSection: 'movies' | 'tv' | 'anime' = 'movies') => {
   const [loadedTv, setLoadedTv] = useState(activeSection === 'tv');
   const [loadedAnime, setLoadedAnime] = useState(activeSection === 'anime');
@@ -269,6 +269,16 @@ export const useHomeData = (activeSection: 'movies' | 'tv' | 'anime' = 'movies')
     if (activeSection === 'tv') setLoadedTv(true);
     if (activeSection === 'anime') setLoadedAnime(true);
   }, [activeSection]);
+
+  // Background-warm TV Shows and Anime caches right after initial render
+  // so switching sections is instantaneous with zero loading delay.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setLoadedTv(true);
+      setLoadedAnime(true);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, []);
 
   const trending = useTrending();
   const popular = usePopular();

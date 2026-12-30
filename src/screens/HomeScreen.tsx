@@ -23,6 +23,7 @@ import { getAnimeHomeBundle } from '../services/anime';
 import { hdplayItemToNavMovie, HDPlay4uItem } from '../services/hdplay4u';
 import { TMDBMovie } from '../types/tmdb';
 import { MovieCardSkeleton } from '../components/Skeleton';
+import TelegramJoinModal, { TelegramIcon } from '../components/TelegramJoinModal';
 import { useAuth } from '../context/AuthContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import HeroSlider from '../components/HeroSlider';
@@ -273,6 +274,7 @@ const HomeScreen = () => {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const [refreshing, setRefreshing] = useState(false);
+  const [telegramModalVisible, setTelegramModalVisible] = useState(false);
   const [extraAnimeLoading, setExtraAnimeLoading] = useState(false);
   const [extraAnimeFeeds, setExtraAnimeFeeds] = useState<{
     trendingAniList: any;
@@ -289,19 +291,25 @@ const HomeScreen = () => {
   });
 
   React.useEffect(() => {
-    if (activeSection !== 'anime' || extraAnimeFeeds.trendingAniList) return;
+    if (extraAnimeFeeds.trendingAniList) return;
     let active = true;
-    setExtraAnimeLoading(true);
-    getAnimeHomeBundle()
-      .then((bundle) => {
-        if (!active) return;
-        setExtraAnimeFeeds(bundle);
-      })
-      .finally(() => {
-        if (active) setExtraAnimeLoading(false);
-      });
+    const delay = activeSection === 'anime' ? 0 : 1100;
+    const timer = setTimeout(() => {
+      if (activeSection === 'anime') {
+        setExtraAnimeLoading(true);
+      }
+      getAnimeHomeBundle()
+        .then((bundle) => {
+          if (!active) return;
+          setExtraAnimeFeeds(bundle);
+        })
+        .finally(() => {
+          if (active) setExtraAnimeLoading(false);
+        });
+    }, delay);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [activeSection, extraAnimeFeeds.trendingAniList]);
   const pullStretch = useSharedValue(1);
@@ -472,6 +480,17 @@ const HomeScreen = () => {
             />
 
             <View style={styles.headerIcons}>
+              <TouchableOpacity
+                style={styles.iconButton}
+                activeOpacity={0.75}
+                onPress={() => {
+                  triggerLight();
+                  setTelegramModalVisible(true);
+                }}
+                accessibilityLabel="Join Telegram Channels"
+              >
+                <TelegramIcon size={22} />
+              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.iconButton}
                 activeOpacity={0.75}
@@ -686,6 +705,11 @@ const HomeScreen = () => {
         )}
         </Animated.View>
       </ScrollView>
+
+      <TelegramJoinModal
+        visible={telegramModalVisible}
+        onClose={() => setTelegramModalVisible(false)}
+      />
     </View>
   );
 };

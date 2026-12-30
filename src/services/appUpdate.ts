@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 export const APP_VERSION =
   Constants.expoConfig?.version ||
   (Constants.manifest2 as any)?.extra?.expoClient?.version ||
-  '1.1.0';
+  '1.1.2';
 const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/Gaurav1000m/Ava-Cinema/releases/latest';
 const GITHUB_RAW_APP_JSON = 'https://raw.githubusercontent.com/Gaurav1000m/Ava-Cinema/main/app.json';
 const FALLBACK_RELEASES_URL = 'https://github.com/Gaurav1000m/Ava-Cinema/releases';

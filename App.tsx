@@ -12,6 +12,7 @@ LogBox.ignoreLogs([
 ]);
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { AuthProvider } from './src/context/AuthContext';
 import { WatchlistProvider } from './src/context/WatchlistContext';
@@ -19,7 +20,10 @@ import { LanguageProvider } from './src/context/LanguageContext';
 import AppStatusWrapper from './src/components/AppStatusWrapper';
 import AnimatedSplashScreen from './src/components/AnimatedSplashScreen';
 import AppUpdateModal from './src/components/AppUpdateModal';
+import TelegramJoinModal from './src/components/TelegramJoinModal';
 import { checkAppUpdates, AppUpdateInfo } from './src/services/appUpdate';
+
+const TELEGRAM_POPUP_DISMISSED_KEY = '@ava_telegram_popup_dismissed';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -27,9 +31,31 @@ export default function App() {
   const [showAnimatedSplash, setShowAnimatedSplash] = useState(true);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [showTelegramModal, setShowTelegramModal] = useState(false);
 
   const lastCheckRef = useRef<number>(0);
   const hasShownUpdateRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(TELEGRAM_POPUP_DISMISSED_KEY)
+      .then((val) => {
+        if (active && val !== 'true') {
+          setShowTelegramModal(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleCloseTelegramModal = useCallback((dontShowAgain?: boolean) => {
+    setShowTelegramModal(false);
+    if (dontShowAgain) {
+      AsyncStorage.setItem(TELEGRAM_POPUP_DISMISSED_KEY, 'true').catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -109,6 +135,10 @@ export default function App() {
                   visible={showUpdateModal && !showAnimatedSplash}
                   updateInfo={updateInfo}
                   onClose={() => setShowUpdateModal(false)}
+                />
+                <TelegramJoinModal
+                  visible={showTelegramModal && !showAnimatedSplash && !showUpdateModal}
+                  onClose={handleCloseTelegramModal}
                 />
               </View>
             </WatchlistProvider>
