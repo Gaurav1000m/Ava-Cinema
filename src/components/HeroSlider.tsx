@@ -1,6 +1,7 @@
 import React, { useCallback, useState, useEffect } from 'react';
 import { View, StyleSheet, Image, Dimensions, TouchableOpacity, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from '@react-navigation/native';
 import { Carousel } from 'react-native-reanimated-carousel';
 import { TMDBMovie } from '../types/tmdb';
 import { posterUrl } from '../services/tmdb';
@@ -24,13 +25,15 @@ const HeroSlider = ({ data, onSelect, onIndexChange }: Props) => {
   const itemHeight = cardHeight;
   const [autoplay, setAutoplay] = useState(true);
 
-  useEffect(() => {
-    AsyncStorage.getItem('ava_autoplay')
-      .then((val) => {
-        if (val !== null) setAutoplay(val === 'true');
-      })
-      .catch(() => {});
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      AsyncStorage.getItem('ava_autoplay')
+        .then((val) => {
+          if (val !== null) setAutoplay(val === 'true');
+        })
+        .catch(() => {});
+    }, [])
+  );
 
   const customAnimation = useCallback((value: number) => {
     'worklet';

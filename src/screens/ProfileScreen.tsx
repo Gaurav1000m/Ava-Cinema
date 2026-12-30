@@ -46,7 +46,7 @@ import { Colors } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useWatchlist } from '../context/WatchlistContext';
 import { useLanguage, LANGUAGES } from '../context/LanguageContext';
-import { posterUrl } from '../services/tmdb';
+import { posterUrl, setDataSaverMode } from '../services/tmdb';
 import { getRealTimeCacheStats, clearAllAppCache, AppCacheStats } from '../utils/cache';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ThemeText from '../components/ThemeText';
@@ -262,7 +262,7 @@ const ProfileScreen = () => {
       title: t('supportAbout'),
       items: [
         { id: 'help', icon: Headset, label: t('helpCenter') },
-        { id: 'check_update', icon: ArrowUpCircle, label: 'Check for Updates' },
+        { id: 'check_update', icon: ArrowUpCircle, label: t('checkUpdates') },
         { id: 'about', icon: Info, label: t('aboutAva') },
       ]
     }
@@ -329,6 +329,9 @@ const ProfileScreen = () => {
 
   const toggleSetting = async (key: string, value: boolean, setter: (v: boolean) => void) => {
     setter(value);
+    if (key === 'ava_data_saver') {
+      setDataSaverMode(value);
+    }
     try {
       await AsyncStorage.setItem(key, value.toString());
     } catch (e) {

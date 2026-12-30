@@ -13,7 +13,19 @@ import { sanitizeInput, isSafeInput } from '../utils/security';
 // ─── Config ──────────────────────────────────────────────────────────────────
 const API_KEY = process.env.EXPO_PUBLIC_TMDB_API || '05a1c6247adeeb5005de9baa8b8604e3';
 const BASE_URL = 'https://api.tmdb.org/3';
+export const IMG_LOW = 'https://image.tmdb.org/t/p/w342';
 export const IMG_BASE  = 'https://image.tmdb.org/t/p/w500';
+
+let dataSaverEnabled = false;
+AsyncStorage.getItem('ava_data_saver')
+  .then((val) => {
+    dataSaverEnabled = val === 'true';
+  })
+  .catch(() => {});
+
+export const setDataSaverMode = (enabled: boolean) => {
+  dataSaverEnabled = enabled;
+};
 export const IMG_MEDIUM = 'https://image.tmdb.org/t/p/w780';
 export const IMG_LARGE = 'https://image.tmdb.org/t/p/w1280';
 export const IMG_ORIGINAL = 'https://image.tmdb.org/t/p/original';
@@ -158,10 +170,14 @@ export const posterUrl = (path: string | null | undefined, size: 'w500' | 'w780'
   if (path.startsWith('http://') || path.startsWith('https://')) {
     return path;
   }
-  let base = IMG_BASE;
-  if (size === 'w780') base = IMG_MEDIUM;
-  else if (size === 'w1280') base = IMG_LARGE;
-  else if (size === 'original') base = IMG_ORIGINAL;
+  let base = dataSaverEnabled ? IMG_LOW : IMG_BASE;
+  if (!dataSaverEnabled) {
+    if (size === 'w780') base = IMG_MEDIUM;
+    else if (size === 'w1280') base = IMG_LARGE;
+    else if (size === 'original') base = IMG_ORIGINAL;
+  } else if (size === 'w1280' || size === 'original') {
+    base = IMG_BASE;
+  }
   return `${base}${path}`;
 };
 

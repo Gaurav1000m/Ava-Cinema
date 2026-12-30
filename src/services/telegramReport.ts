@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { checkRateLimit, sanitizeInput } from '../utils/security';
 
 export const TELEGRAM_GROUP_URL = 'https://t.me/gauravstudygroup';
 const DEFAULT_CHAT_ID = '@gauravstudygroup';
@@ -30,24 +31,37 @@ function escapeHtml(text: string): string {
 export async function sendIssueToTelegram(
   payload: IssueReportPayload
 ): Promise<IssueReportResult> {
+  if (!checkRateLimit('telegram_report', 3, 60000)) {
+    return {
+      postedDirectly: false,
+      error: 'Please wait a minute before sending another report.',
+      formattedText: '',
+    };
+  }
+
+  const safeCategory = sanitizeInput(payload.category);
+  const safeContext = payload.contextTitle ? sanitizeInput(payload.contextTitle) : null;
+  const safeUser = payload.reporterName ? sanitizeInput(payload.reporterName) : null;
+  const safeMessage = sanitizeInput(payload.message);
+
   const plainLines = [
     '🚨 AVA Cinema — Issue Report',
-    `• Category: ${payload.category}`,
-    payload.contextTitle ? `• Title: ${payload.contextTitle}` : null,
-    payload.reporterName ? `• User: ${payload.reporterName}` : null,
+    `• Category: ${safeCategory}`,
+    safeContext ? `• Title: ${safeContext}` : null,
+    safeUser ? `• User: ${safeUser}` : null,
     `• Platform: ${Platform.OS}`,
     '',
-    payload.message.trim(),
+    safeMessage,
   ].filter((line): line is string => line !== null);
 
   const htmlLines = [
     '🚨 <b>AVA Cinema — Issue Report</b>',
-    `• <b>Category:</b> ${escapeHtml(payload.category)}`,
-    payload.contextTitle ? `• <b>Title:</b> ${escapeHtml(payload.contextTitle)}` : null,
-    payload.reporterName ? `• <b>User:</b> ${escapeHtml(payload.reporterName)}` : null,
+    `• <b>Category:</b> ${escapeHtml(safeCategory)}`,
+    safeContext ? `• <b>Title:</b> ${escapeHtml(safeContext)}` : null,
+    safeUser ? `• <b>User:</b> ${escapeHtml(safeUser)}` : null,
     `• <b>Platform:</b> ${escapeHtml(Platform.OS)}`,
     '',
-    escapeHtml(payload.message.trim()),
+    escapeHtml(safeMessage),
   ].filter((line): line is string => line !== null);
 
   const formattedText = plainLines.join('\n');

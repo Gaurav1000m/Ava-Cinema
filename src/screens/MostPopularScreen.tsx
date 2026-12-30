@@ -15,6 +15,8 @@ import { ChevronLeft, TrendingUp, Star as StarIcon, Award, Grid, List, Filter } 
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
 import { usePopular, useTopRated, useTrending, useByGenre, useBollywood, useHDPlayHome, useHDPlayLatest, useHDPlayMovies, useHomeData } from '../hooks/useTMDB';
+import { getAnimeHomeBundle } from '../services/anime';
+import { safeGoBack } from '../utils/navigation';
 import { posterUrl, releaseYear, formatRating, backdropUrl } from '../services/tmdb';
 import { hdplayItemToNavMovie, HDPlay4uItem } from '../services/hdplay4u';
 import { TMDBMovie } from '../types/tmdb';
@@ -42,12 +44,39 @@ const MostPopularScreen = () => {
   const [activeTabIndex, setActiveTabIndex] = useState(0);
   const [isGrid, setIsGrid] = useState(true);
 
+  const isTvSection = sectionMediaType === 'tv';
+  const isAnimeSection = sectionMediaType === 'anime';
+  const homeSectionArg: 'movies' | 'tv' | 'anime' = isAnimeSection ? 'anime' : isTvSection ? 'tv' : 'movies';
+
   const trending  = useTrending();
   const topRated  = useTopRated();
   const popular   = usePopular();
   const byGenre   = useByGenre(genreId || 0);
   const bollywood = useBollywood();
-  const { tvTrending, tvPopular, tvAction, tvSciFi, tvDrama, tvComedy, animeTV, animeAction, animeFantasy, animeComedy } = useHomeData();
+  const {
+    tvTrending, tvPopular, tvIndian, tvAction, tvSciFi, tvDrama, tvComedy, tvCrime, tvMystery, tvFamily, tvDocumentary,
+    animeTV, animeAction, animeFantasy, animeComedy,
+  } = useHomeData(homeSectionArg);
+
+  const [aniListBundle, setAniListBundle] = useState<any>(null);
+  const [aniListLoading, setAniListLoading] = useState(false);
+
+  const isAniListGenre = isAnimeSection && !genreId;
+  React.useEffect(() => {
+    if (!isAniListGenre || aniListBundle) return;
+    let active = true;
+    setAniListLoading(true);
+    getAnimeHomeBundle()
+      .then((b) => {
+        if (active) setAniListBundle(b);
+      })
+      .finally(() => {
+        if (active) setAniListLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAniListGenre, aniListBundle]);
 
   const hdLatest = useHDPlayLatest();
   const hdMovies = useHDPlayMovies();
@@ -59,7 +88,7 @@ const MostPopularScreen = () => {
 
   const isHDPlayMode = !!hdplay4uCategory || !!hdplay4uFilter;
   const isBollywood = genre === 'Bollywood';
-  const isGenreMode = !!genreId || isBollywood || isHDPlayMode;
+  const isGenreMode = !!genreId || isBollywood || isHDPlayMode || isTvSection || isAnimeSection;
 
   const currentHDPlay = hdplay4uFilter
     ? hdFiltered
@@ -69,20 +98,31 @@ const MostPopularScreen = () => {
         ? hdMovies
         : hdLatest;
 
-  const isTvSection = sectionMediaType === 'tv';
-  const isAnimeSection = sectionMediaType === 'anime';
-
   const tvGenreFeed =
     genreId === 10759 ? tvAction :
     genreId === 10765 ? tvSciFi :
+    genreId === 80 ? tvCrime :
+    genreId === 9648 ? tvMystery :
+    genreId === 10751 ? tvFamily :
+    genreId === 99 ? tvDocumentary :
     genreId === 18 ? tvDrama :
     genreId === 35 ? tvComedy :
+    genre === 'Indian TV Shows' ? tvIndian :
     genre === 'Trending TV Shows' ? tvTrending : tvPopular;
 
+  const aniListFeedData =
+    genre === 'Trending Anime' ? aniListBundle?.trendingAniList :
+    genre === 'Top Rated Anime' ? aniListBundle?.topMal :
+    genre === 'Romance Anime' ? aniListBundle?.romance :
+    genre === 'Mystery & Psychological Anime' ? aniListBundle?.mystery :
+    genre === 'Supernatural Anime' ? aniListBundle?.supernatural : null;
+
   const animeGenreFeed =
-    genreId === 10759 ? animeAction :
-    genreId === 10765 ? animeFantasy :
-    genreId === 35 ? animeComedy : animeTV;
+    isAniListGenre && aniListFeedData?.results?.length
+      ? { data: aniListFeedData, loading: aniListLoading, error: null }
+      : genreId === 10759 ? animeAction :
+        genreId === 10765 ? animeFantasy :
+        genreId === 35 ? animeComedy : animeTV;
 
   const tmdbCurrent = isAnimeSection
     ? animeGenreFeed
@@ -111,8 +151,9 @@ const MostPopularScreen = () => {
       });
       return;
     }
-    const movie = item as TMDBMovie;
-    const isTv = movie.media_type === 'tv' || isTvSection || isAnimeSection;
+    const movie = item as any;
+    const isAni = Boolean(movie.isAniListOnly || movie.media_type === 'anime' || isAnimeSection);
+    const isTv = movie.media_type === 'tv' || isTvSection;
     navigation.navigate('MovieDetail', {
       movie: {
         id: movie.id,
@@ -120,8 +161,13 @@ const MostPopularScreen = () => {
         year: releaseYear(movie.release_date),
         duration: 'N/A',
         rating: formatRating(movie.vote_average),
-        genre: isTv ? 'TV Series' : (genre || 'Explore'),
-        mediaType: isTv ? 'tv' : 'movie',
+        genre: isAni ? 'Anime' : isTv ? 'TV Series' : (genre || 'Explore'),
+        mediaType: isAni ? 'anime' : isTv ? 'tv' : 'movie',
+        isAniListOnly: Boolean(movie.isAniListOnly),
+        anilistId: movie.anilistId || null,
+        malId: movie.malId || null,
+        episodes: movie.episodes || null,
+        format: movie.format || null,
         synopsis: movie.overview,
         posterPath: movie.poster_path,
         backdropPath: movie.backdrop_path,
@@ -181,7 +227,7 @@ const MostPopularScreen = () => {
       
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+        <TouchableOpacity style={styles.backBtn} onPress={() => safeGoBack(navigation)}>
           <BlurView intensity={20} tint="dark" style={styles.circleBtn}>
             <ChevronLeft color="#FFF" size={24} />
           </BlurView>

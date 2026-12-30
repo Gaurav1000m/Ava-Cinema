@@ -497,9 +497,9 @@ const HomeScreen = () => {
         <View style={styles.sectionPillsWrap}>
           <GlidingTabBar
             tabs={[
-              { id: 'movies', label: 'Movies', Icon: Film },
-              { id: 'tv', label: 'TV Shows', Icon: Tv },
-              { id: 'anime', label: 'Anime', Icon: Flame },
+              { id: 'movies', label: t('movies'), Icon: Film },
+              { id: 'tv', label: t('tvShows'), Icon: Tv },
+              { id: 'anime', label: t('anime'), Icon: Flame },
             ]}
             activeId={activeSection}
             onChange={handleSectionChange}

@@ -17,6 +17,7 @@ const PROTECTED_KEYS = new Set([
   'ava_dark_mode',
   'ava_data_saver',
   'ava_autoplay',
+  'ava_hide_dns_prompt',
   'ava_streak',
   'ava_last_visit',
   'ava_user_profile',

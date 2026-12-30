@@ -114,6 +114,10 @@ const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     switchingTo: 'Switching to',
     unableToLoad: 'Unable to load',
     retryServer: 'Retry Server',
+    tvShows: 'TV Shows',
+    anime: 'Anime',
+    episodes: 'Episodes',
+    checkUpdates: 'Check for Updates',
   },
   'hi-IN': {
     home: 'होम',
@@ -212,6 +216,10 @@ const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     switchingTo: 'पर स्विच कर रहे हैं',
     unableToLoad: 'लोड करने में असमर्थ',
     retryServer: 'सर्वर पुनः प्रयास करें',
+    tvShows: 'टीवी शो',
+    anime: 'एनीमे',
+    episodes: 'एपिसोड',
+    checkUpdates: 'अपडेट जांचें',
   },
   'es-ES': {
     home: 'Inicio',
@@ -310,6 +318,10 @@ const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     switchingTo: 'Cambiando a',
     unableToLoad: 'No se pudo cargar',
     retryServer: 'Reintentar servidor',
+    tvShows: 'Series de TV',
+    anime: 'Anime',
+    episodes: 'Episodios',
+    checkUpdates: 'Buscar actualizaciones',
   },
   'fr-FR': {
     home: 'Accueil',
@@ -408,6 +420,10 @@ const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     switchingTo: 'Passage à',
     unableToLoad: 'Impossible de charger',
     retryServer: 'Réessayer le serveur',
+    tvShows: 'Séries TV',
+    anime: 'Anime',
+    episodes: 'Épisodes',
+    checkUpdates: 'Rechercher des mises à jour',
   }
 };
 

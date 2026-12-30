@@ -16,6 +16,7 @@ import {
   Linking,
   FlatList,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import ThemeText from '../components/ThemeText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { 
@@ -222,11 +223,15 @@ const MovieDetailScreen = () => {
   const handleCopyLink = async () => {
     try {
       const shareUrl = buildShareUrl();
-      await Share.share({
-        message: shareUrl,
-        url: shareUrl,
+      await Clipboard.setStringAsync(shareUrl);
+      closeOptionsMenu(() => {
+        setAlertModal({
+          visible: true,
+          title: 'Link Copied',
+          message: `Copied to clipboard:\n${shareUrl}`,
+          variant: 'success',
+        });
       });
-      closeOptionsMenu();
     } catch (error: any) {
       setAlertModal({
         visible: true,
@@ -755,7 +760,7 @@ const MovieDetailScreen = () => {
         {(initialMediaType === 'tv' || (isAnime && !isAnimeMovie)) && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <ThemeText style={styles.sectionTitle}>Episodes</ThemeText>
+              <ThemeText style={styles.sectionTitle}>{t('episodes') || 'Episodes'}</ThemeText>
               {!isAniListOnly && (movieDetail?.number_of_seasons || 1) > 1 && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.seasonPillsRow}>
                   {Array.from({ length: movieDetail.number_of_seasons }, (_, idx) => idx + 1).map((sNum) => {
