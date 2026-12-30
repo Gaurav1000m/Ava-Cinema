@@ -14,7 +14,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ChevronLeft, TrendingUp, Star as StarIcon, Award, Grid, List, Filter } from 'lucide-react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
-import { usePopular, useTopRated, useTrending, useByGenre, useBollywood, useHDPlayHome, useHDPlayLatest, useHDPlayMovies } from '../hooks/useTMDB';
+import { usePopular, useTopRated, useTrending, useByGenre, useBollywood, useHDPlayHome, useHDPlayLatest, useHDPlayMovies, useHomeData } from '../hooks/useTMDB';
 import { posterUrl, releaseYear, formatRating, backdropUrl } from '../services/tmdb';
 import { hdplayItemToNavMovie, HDPlay4uItem } from '../services/hdplay4u';
 import { TMDBMovie } from '../types/tmdb';
@@ -37,7 +37,7 @@ const MostPopularScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const insets = useSafeAreaInsets();
-  const { genre, genreId, hdplay4uCategory, hdplay4uFilter } = route.params || {};
+  const { genre, genreId, hdplay4uCategory, hdplay4uFilter, sectionMediaType } = route.params || {};
   
   const [activeTabIndex, setActiveTabIndex] = useState(0);
   const [isGrid, setIsGrid] = useState(true);
@@ -47,6 +47,7 @@ const MostPopularScreen = () => {
   const popular   = usePopular();
   const byGenre   = useByGenre(genreId || 0);
   const bollywood = useBollywood();
+  const { tvTrending, tvPopular, tvAction, tvSciFi, tvDrama, tvComedy, animeTV, animeAction, animeFantasy, animeComedy } = useHomeData();
 
   const hdLatest = useHDPlayLatest();
   const hdMovies = useHDPlayMovies();
@@ -68,11 +69,30 @@ const MostPopularScreen = () => {
         ? hdMovies
         : hdLatest;
 
-  const tmdbCurrent = isBollywood
-    ? bollywood
-    : isGenreMode
-      ? byGenre
-      : [trending, topRated, popular][activeTabIndex];
+  const isTvSection = sectionMediaType === 'tv';
+  const isAnimeSection = sectionMediaType === 'anime';
+
+  const tvGenreFeed =
+    genreId === 10759 ? tvAction :
+    genreId === 10765 ? tvSciFi :
+    genreId === 18 ? tvDrama :
+    genreId === 35 ? tvComedy :
+    genre === 'Trending TV Shows' ? tvTrending : tvPopular;
+
+  const animeGenreFeed =
+    genreId === 10759 ? animeAction :
+    genreId === 10765 ? animeFantasy :
+    genreId === 35 ? animeComedy : animeTV;
+
+  const tmdbCurrent = isAnimeSection
+    ? animeGenreFeed
+    : isTvSection
+      ? tvGenreFeed
+      : isBollywood
+        ? bollywood
+        : isGenreMode
+          ? byGenre
+          : [trending, topRated, popular][activeTabIndex];
 
   const current = isHDPlayMode ? currentHDPlay : tmdbCurrent;
 
@@ -80,8 +100,8 @@ const MostPopularScreen = () => {
     ? (currentHDPlay.data?.sections?.[0]?.items ?? []).filter(
         (item: any) => item.type !== 'series' && !item.link?.includes('/series/')
       )
-    : (tmdbCurrent.data?.results ?? []).filter(
-        (item: any) => item.media_type !== 'tv'
+    : (tmdbCurrent.data?.results ?? []).filter((item: any) =>
+        isTvSection || isAnimeSection ? true : item.media_type !== 'tv'
       );
 
   const navigateToDetail = (item: any) => {
@@ -92,6 +112,7 @@ const MostPopularScreen = () => {
       return;
     }
     const movie = item as TMDBMovie;
+    const isTv = movie.media_type === 'tv' || isTvSection || isAnimeSection;
     navigation.navigate('MovieDetail', {
       movie: {
         id: movie.id,
@@ -99,7 +120,8 @@ const MostPopularScreen = () => {
         year: releaseYear(movie.release_date),
         duration: 'N/A',
         rating: formatRating(movie.vote_average),
-        genre: genre || 'Explore',
+        genre: isTv ? 'TV Series' : (genre || 'Explore'),
+        mediaType: isTv ? 'tv' : 'movie',
         synopsis: movie.overview,
         posterPath: movie.poster_path,
         backdropPath: movie.backdrop_path,

@@ -15,7 +15,7 @@ const SearchEmptyScreen = () => {
         <View style={styles.searchInputWrapper}>
           <SearchIcon color="#828282" size={18} style={styles.searchIcon} />
           <TextInput
-            placeholder="John"
+            placeholder="Search movies, series, actors..."
             placeholderTextColor="#828282"
             style={styles.searchInput}
           />

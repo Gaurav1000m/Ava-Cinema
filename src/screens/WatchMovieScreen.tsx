@@ -12,9 +12,12 @@ import {
   Modal,
   Pressable,
   Animated as RNAnimated,
-  PanResponder,
   Easing,
+  FlatList,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import AdGuardDnsModal from '../components/AdGuardDnsModal';
+import { safeGoBack } from '../utils/navigation';
 import ThemeText from '../components/ThemeText';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { 
@@ -37,9 +40,11 @@ import {
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
 import { useMovieDetail, useCredits, useMovieImages, useExternalIds } from '../hooks/useTMDB';
-import { posterUrl, avatarUrl, releaseYear, formatRating, backdropUrl, pickMovieLogoUrl } from '../services/tmdb';
+import { posterUrl, avatarUrl, releaseYear, formatRating, backdropUrl, pickMovieLogoUrl, fetchTvSeason } from '../services/tmdb';
 import { resolveHDPlayStreams, HDPlay4uStreamsResponse } from '../services/hdplay4u';
 import { fetchIMDbEnrichedData, IMDbEnrichedData } from '../services/imdb';
+import { resolveAnimeIds } from '../services/anime';
+import { getStreamingServersForMedia } from '../utils/streamingServers';
 import { WebView } from 'react-native-webview';
 import { useWatchlist } from '../context/WatchlistContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -59,133 +64,121 @@ const WatchMovieScreen = () => {
   const [selectedServer, setSelectedServer] = useState(0);
   const [isSwitching, setIsSwitching] = useState(false);
   const [serverModalVisible, setServerModalVisible] = useState(false);
+  const [dnsModalVisible, setDnsModalVisible] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem('ava_hide_dns_prompt')
+      .then((val) => {
+        if (active && val !== 'true') {
+          setDnsModalVisible(true);
+        }
+      })
+      .catch(() => {
+        if (active) setDnsModalVisible(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleDnsContinue = useCallback((dontShowAgain?: boolean) => {
+    if (dontShowAgain) {
+      AsyncStorage.setItem('ava_hide_dns_prompt', 'true').catch(() => {});
+    }
+    setDnsModalVisible(false);
+  }, []);
   const { t } = useLanguage();
 
-  const serverSlideAnim = useRef(new RNAnimated.Value(height)).current;
+  const serverMenuAnim = useRef(new RNAnimated.Value(0)).current;
 
   const openServerModal = () => {
     setServerModalVisible(true);
-    serverSlideAnim.setValue(height * 0.85);
-    RNAnimated.spring(serverSlideAnim, {
-      toValue: 0,
-      damping: 24,
-      stiffness: 220,
-      mass: 0.9,
+    serverMenuAnim.setValue(0);
+    RNAnimated.spring(serverMenuAnim, {
+      toValue: 1,
+      damping: 18,
+      stiffness: 260,
+      mass: 0.85,
       useNativeDriver: true,
     }).start();
   };
 
-  const closeServerModal = () => {
-    RNAnimated.timing(serverSlideAnim, {
-      toValue: height,
-      duration: 220,
+  const closeServerModal = (cb?: () => void) => {
+    RNAnimated.timing(serverMenuAnim, {
+      toValue: 0,
+      duration: 145,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
-    }).start(() => setServerModalVisible(false));
+    }).start(() => {
+      setServerModalVisible(false);
+      cb?.();
+    });
   };
 
-  const handleServerPanMove = (_: any, gs: any) => {
-    const nextY = gs.dy < 0 ? gs.dy * 0.2 : gs.dy;
-    serverSlideAnim.setValue(nextY);
-  };
-
-  const handleServerPanRelease = (_: any, gs: any) => {
-    if (gs.dy > 75 || gs.vy > 0.45) {
-      closeServerModal();
-    } else {
-      RNAnimated.spring(serverSlideAnim, {
-        toValue: 0,
-        damping: 22,
-        stiffness: 240,
-        useNativeDriver: true,
-      }).start();
-    }
-  };
-
-  const serverPanResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderMove: handleServerPanMove,
-      onPanResponderRelease: handleServerPanRelease,
-      onPanResponderTerminate: handleServerPanRelease,
-    })
-  ).current;
-
-  const SERVERS: Array<{
-    id: number;
-    name: string;
-    provider: string;
-    url: (id: number, imdbId?: string | null) => string;
-    quality: string;
-    speed: string;
-  }> = [
-    { id: 31, name: 'Nova Prime', provider: 'Ultra HD Node', url: (id: number, imdbId?: string | null) => imdbId ? `https://vidsrc.sh/embed/movie/${imdbId}?ds_lang=en` : `https://vidsrc.sh/embed/movie/${id}?ds_lang=en`, quality: '4K', speed: 'Fast' },
-    { id: 32, name: 'Nova Direct', provider: 'Cloud Mirror 01', url: (id: number, imdbId?: string | null) => imdbId ? `https://vidsrc.sh/embed/movie?imdb=${imdbId}&ds_lang=en` : `https://vidsrc.sh/embed/movie?tmdb=${id}&ds_lang=en`, quality: '1080p', speed: 'Fast' },
-    { id: 0, name: 'Nexus Prime', provider: 'Ultra 4K Node', url: (id: number) => `https://vidlink.pro/movie/${id}?primaryColor=63b8bc&autoplay=true&nextbutton=false`, quality: '4K', speed: 'Fast' },
-    { id: 24, name: 'Apex Stream', provider: 'Cloud Edge 01', url: (id: number) => `https://embed.su/embed/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 25, name: 'Hyperion', provider: 'Turbo CDN 01', url: (id: number) => `https://vidfast.pro/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 33, name: 'Infinity Pro', provider: 'Cinema Edge 01', url: (id: number) => `https://111movies.com/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 34, name: 'Prism Stream', provider: 'Global Mirror 01', url: (id: number) => `https://vidsrc.pm/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 35, name: 'Solar Edge', provider: 'Global Mirror 02', url: (id: number) => `https://vidsrc.su/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 36, name: 'Vortex Cloud', provider: 'Cinema Mirror 01', url: (id: number) => `https://videasy.xyz/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 37, name: 'Orbit HD', provider: 'Player Node 01', url: (id: number) => `https://movisu.app/video-player/?tmdb=${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 38, name: 'Bolt Alpha', provider: 'Turbo Edge 01', url: (id: number) => `https://vidbolt.st/embed/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 39, name: 'Bolt Beta', provider: 'Turbo Edge 02', url: (id: number) => `https://vidbolt.xyz/embed/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 40, name: 'Lumina HD', provider: 'Stream Node 05', url: (id: number) => `https://sinya.st/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 41, name: 'Aurora HD', provider: 'Cloud Mirror 02', url: (id: number) => `https://allflix.org/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 42, name: 'Velocity', provider: 'Turbo CDN 02', url: (id: number) => `https://ww1.vidspeed.sbs/embed/movie/${id}/`, quality: '1080p', speed: 'Fast' },
-    { id: 43, name: 'Spectrum 4K', provider: 'Ultra HD Mirror', url: (id: number) => `https://cinesrc.st/embed/movie/${id}?color=%23007AFF`, quality: '4K', speed: 'Fast' },
-    { id: 44, name: 'Prism Edge', provider: 'Edge Mirror 05', url: (id: number) => `https://www.vidy.st/movie/${id}?color=E50914&autoplay=true`, quality: '1080p', speed: 'Fast' },
-    { id: 45, name: 'Vertex 4K', provider: 'Global Node 03', url: (id: number, imdbId?: string | null) => imdbId ? `https://vsembed.su/embed/movie/${imdbId}` : `https://vsembed.su/embed/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 46, name: 'CoreStream', provider: 'Cloud Edge 02', url: (id: number) => `https://vidcore.io/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 47, name: 'Omni', provider: 'Turbo CDN 03', url: (id: number) => `https://multiembed.mov/?video_id=${id}&tmdb=1`, quality: '1080p', speed: 'Fast' },
-    { id: 48, name: 'Horizon 4K', provider: 'Cinema Node 06', url: (id: number) => `https://fprime.at/watch/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 49, name: 'Aura 4K', provider: 'Ultra Node 07', url: (id: number) => `https://vidora.ac/movie/${id}?colour=007AFF`, quality: '4K', speed: 'Fast' },
-    { id: 50, name: 'CineVu HD', provider: 'Cloud Mirror 03', url: (id: number) => `https://embed.cinevu.icu/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 51, name: 'Echo Prime', provider: 'Turbo Edge 03', url: (id: number) => `https://1embed.lol/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 52, name: 'FrameX 4K', provider: 'Ultra Stream 08', url: (id: number) => `https://framextv.pro/embed/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 53, name: 'Nova Ultra', provider: 'Global Mirror 03', url: (id: number, imdbId?: string | null) => imdbId ? `https://vidsrc2.ru/embed/movie/${imdbId}?ds_lang=en` : `https://vidsrc2.ru/embed/movie/${id}?ds_lang=en`, quality: '4K', speed: 'Fast' },
-    { id: 54, name: 'FrameX Alt', provider: 'Ultra Stream 09', url: (id: number) => `https://framextv.xyz/embed/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 55, name: 'WayStream', provider: 'Cloud Mirror 04', url: (id: number) => `https://player.way2movies.xyz/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 56, name: 'Pulse 4K', provider: 'Turbo Edge 04', url: (id: number) => `https://zxcstream.cc/player/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 57, name: 'XPass HD', provider: 'Stream Node 06', url: (id: number) => `https://play.xpass.top/e/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 58, name: 'Maple 4K', provider: 'Cinema Node 07', url: (id: number) => `https://mapple.fun/watch/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 59, name: 'Hyperion Alt', provider: 'Turbo CDN 05', url: (id: number) => `https://vidfast.vc/movie/${id}?autoPlay=true`, quality: '4K', speed: 'Fast' },
-    { id: 60, name: 'Drift 4K', provider: 'Cloud Mirror 05', url: (id: number) => `https://embed.vidrift.in/embed/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 61, name: 'Stuck HD', provider: 'Turbo Edge 05', url: (id: number) => `https://vidstuck.cc/embed/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 62, name: 'Queen 4K', provider: 'Ultra Node 10', url: (id: number) => `https://vidqueen.st/embed/movie/${id}`, quality: '4K', speed: 'Fast' },
-    { id: 63, name: 'Core Alt', provider: 'Cloud Edge 03', url: (id: number) => `https://vidcore.net/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 64, name: 'Lyra HD', provider: 'Stream Node 07', url: (id: number) => `https://vidly.pro/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 65, name: 'Scape 4K', provider: 'Global Mirror 04', url: (id: number) => `https://web.screenscape.fun/embed?tmdb=${id}&type=movie&lan=`, quality: '4K', speed: 'Fast' },
-    { id: 66, name: 'PlayNode HD', provider: 'Turbo CDN 06', url: (id: number) => `https://playapi.cyou/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 67, name: 'Cinezo 4K', provider: 'Cinema Node 08', url: (id: number) => `https://player.cinezo.live/embed/movie/${id}?autoplay=true&poster=true&primarycolor=E50914&secondarycolor=0a0a12&iconcolor=ffffff`, quality: '4K', speed: 'Fast' },
-    { id: 68, name: 'UpStream HD', provider: 'Edge Mirror 06', url: (id: number) => `https://vidup.to/movie/${id}`, quality: '1080p', speed: 'Fast' },
-    { id: 5, name: 'Nova', provider: 'Cinema Node 05', url: (id: number) => `https://www.2embed.cc/embed/movie/${id}`, quality: '1080p', speed: 'Normal' },
-    { id: 6, name: 'Titan Alpha', provider: 'Edge Mirror 01', url: (id: number) => `https://vidsrc.wtf/api/1/movie/?id=${id}&color=007AFF`, quality: '1080p', speed: 'Fast' },
-    { id: 7, name: 'Titan Beta', provider: 'Edge Mirror 02', url: (id: number) => `https://vidsrc.wtf/api/2/movie/?id=${id}&color=007AFF`, quality: '1080p', speed: 'Fast' },
-    { id: 8, name: 'Titan Gamma', provider: 'Edge Mirror 03', url: (id: number) => `https://vidsrc.wtf/api/3/movie/?id=${id}&color=007AFF`, quality: '1080p', speed: 'Fast' },
-    { id: 9, name: 'Titan Delta', provider: 'Edge Mirror 04', url: (id: number) => `https://vidsrc.wtf/api/4/movie/?id=${id}&color=007AFF`, quality: '1080p', speed: 'Fast' },
-    { id: 10, name: 'Nebula', provider: 'Backup Node 02', url: (id: number) => `https://vidsrc.mov/embed/movie/${id}`, quality: '1080p', speed: 'Normal' },
-    { id: 11, name: 'Zenith I', provider: 'Stream Node 01', url: (id: number) => `https://player.vidzee.wtf/embed/movie/${id}`, quality: '1080p', speed: 'Normal' },
-    { id: 12, name: 'Zenith II', provider: 'Stream Node 02', url: (id: number) => `https://player.vidzee.wtf/v2/embed/movie/${id}`, quality: '1080p', speed: 'Normal' },
-    { id: 13, name: 'Quasar', provider: 'Stream Node 03', url: (id: number) => `https://vidrock.net/movie/${id}`, quality: '1080p', speed: 'Normal' },
-    { id: 14, name: 'Pulsar', provider: 'Stream Node 04', url: (id: number) => `https://vidnest.fun/movie/${id}`, quality: '1080p', speed: 'Normal' },
-    { id: 19, name: 'Galaxy', provider: 'Cloud Vault', url: (id: number) => `https://drive.movie/embed/movie/${id}`, quality: '1080p', speed: 'Stable' },
-    { id: 20, name: 'Matrix', provider: 'Turbo CDN 04', url: (id: number) => `https://autoembed.to/movie/tmdb/${id}`, quality: '1080p', speed: 'Fast' },
-  ];
-
-  const movieId: number = route.params?.movieId ?? route.params?.movie?.id;
+  const movieId: any = route.params?.movieId ?? route.params?.movie?.id;
   const routeImdbId: string | undefined = route.params?.imdbId ?? route.params?.movie?.imdbId;
   const routeHdplayUrl: string | undefined = route.params?.hdplay4uUrl ?? route.params?.movie?.hdplay4uUrl;
-  const mediaType = 'movie' as const;
-  const tmdbId = movieId;
+  const isAniListOnly = Boolean(
+    route.params?.isAniListOnly ||
+      route.params?.movie?.isAniListOnly ||
+      (typeof movieId === 'string' && /^(al-|mal-)/i.test(movieId))
+  );
+  const isAnimeMovie = Boolean(
+    route.params?.isAnimeMovie ||
+      route.params?.movie?.isAnimeMovie ||
+      route.params?.movie?.format === 'MOVIE' ||
+      route.params?.movie?.genre === 'Anime Movie'
+  );
+  const mediaType = (
+    !isAnimeMovie &&
+    (route.params?.mediaType === 'tv' ||
+      route.params?.mediaType === 'anime' ||
+      route.params?.movie?.mediaType === 'tv' ||
+      route.params?.movie?.mediaType === 'anime' ||
+      isAniListOnly)
+      ? 'tv'
+      : 'movie'
+  ) as 'movie' | 'tv';
+  const tmdbId = !isAniListOnly && /^\d+$/.test(String(movieId || '')) ? Number(movieId) : 0;
+  const [season, setSeason] = useState<number>(Math.max(1, Number(route.params?.season) || 1));
+  const [episode, setEpisode] = useState<number>(Math.max(1, Number(route.params?.episode) || 1));
+  const [seasonEpisodes, setSeasonEpisodes] = useState<any[]>([]);
+  const [animeIds, setAnimeIds] = useState<{ anilistId: number | null; malId: number | null }>({
+    anilistId: route.params?.anilistId ?? route.params?.movie?.anilistId ?? null,
+    malId: route.params?.malId ?? route.params?.movie?.malId ?? null,
+  });
 
-  const { data: detail, loading: detailLoading } = useMovieDetail(movieId, mediaType);
-  const { data: extIds } = useExternalIds(movieId, mediaType);
-  const { data: credits } = useCredits(movieId, mediaType);
-  const { data: images } = useMovieImages(movieId, mediaType);
+  const { data: detail, loading: detailLoading } = useMovieDetail(tmdbId, mediaType);
+  const { data: extIds } = useExternalIds(tmdbId, mediaType);
+  const { data: credits } = useCredits(tmdbId, mediaType);
+  const { data: images } = useMovieImages(tmdbId, mediaType);
   const { addToHistory } = useWatchlist();
+
+  useEffect(() => {
+    if (isAniListOnly) {
+      const epCount = Math.max(1, Number(route.params?.movie?.episodes) || 12);
+      setSeasonEpisodes(
+        Array.from({ length: Math.min(epCount, 100) }, (_, idx) => ({
+          episode_number: idx + 1,
+          name: `Episode ${idx + 1}`,
+        }))
+      );
+      return;
+    }
+    if (mediaType !== 'tv' || !tmdbId) return;
+    let active = true;
+    fetchTvSeason(tmdbId, season)
+      .then((res) => {
+        if (active) setSeasonEpisodes(res?.episodes || []);
+      })
+      .catch(() => {
+        if (active) setSeasonEpisodes([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAniListOnly, mediaType, tmdbId, season, route.params?.movie?.episodes]);
 
   const [hdplayStream, setHdplayStream] = useState<HDPlay4uStreamsResponse | null>(null);
   const [imdbData, setImdbData] = useState<IMDbEnrichedData | null>(null);
@@ -244,11 +237,55 @@ const WatchMovieScreen = () => {
     hdplayStream?.streams?.[0]?.link ||
     null;
 
+  const isAnimeContent = Boolean(
+    route.params?.movie?.mediaType === 'anime' ||
+      route.params?.movie?.media_type === 'anime' ||
+      (mediaType === 'tv' &&
+        (detail?.original_language === 'ja' ||
+          detail?.genres?.some((g: any) => g.id === 16)))
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (!isAnimeContent || !effectiveTitle) {
+      setAnimeIds({ anilistId: null, malId: null });
+      return;
+    }
+    resolveAnimeIds(effectiveTitle, releaseYear(detail?.release_date))
+      .then((res) => {
+        if (active) {
+          setAnimeIds({ anilistId: res.anilistId, malId: res.malId });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAnimeContent, effectiveTitle, detail?.release_date]);
+
+  const registryServers = getStreamingServersForMedia({
+    tmdbId,
+    imdbId: effectiveImdbId,
+    anilistId: animeIds.anilistId,
+    malId: animeIds.malId,
+    type: isAnimeContent ? 'anime' : mediaType,
+    season,
+    episode,
+    isAnimeMovie,
+  }).map((srv) => ({
+    id: srv.id,
+    name: srv.tag ? `${srv.name}` : srv.name,
+    provider: srv.provider,
+    url: () => srv.builtUrl as string,
+    quality: srv.quality,
+    speed: srv.speed,
+  }));
+
   const dynamicServers = [
     ...(hdplayEmbedUrl
       ? [
           {
-            id: -1,
+            id: 'direct-hdplay',
             name: 'Direct Server',
             provider: 'Cinema Direct Stream',
             url: () => hdplayEmbedUrl,
@@ -257,44 +294,88 @@ const WatchMovieScreen = () => {
           },
         ]
       : []),
-    ...SERVERS,
+    ...registryServers,
   ];
 
   const topCast = credits?.cast?.slice(0, 12) ?? [];
   const galleryImages = images?.backdrops?.slice(0, 12) ?? [];
   const movieLogoUrl = pickMovieLogoUrl(images);
 
-  // Advanced Ad-Blocking Script
+  // Advanced Ad-Blocking & Anti-Redirect Script
   const injectedJS = `
     (function() {
       // Skip for 111movies as it has aggressive anti-adblock
-      if (window.location.href.includes('111movies')) return;
+      if (window.location && window.location.href && window.location.href.includes('111movies')) return;
 
-      // 1. Block Popups/Pop-unders & Redirects
-      const originalOpen = window.open;
+      // 1. Block Popups, Pop-unders & New-Tab Redirects
       window.open = function() { return null; };
       window.alert = function() { return null; };
-      
+      window.confirm = function() { return false; };
+      window.prompt = function() { return null; };
+
+      // 2. Neutralize <a target="_blank"> click-hijack redirects
+      document.addEventListener('click', function(e) {
+        var anchor = e.target && e.target.closest ? e.target.closest('a') : null;
+        if (!anchor) return;
+        var href = (anchor.getAttribute('href') || '').toLowerCase();
+        var target = (anchor.getAttribute('target') || '').toLowerCase();
+        if (target === '_blank' || href.startsWith('intent:') || href.startsWith('market:') || /ad|promo|bet|casino|1xbet|click|track|pop/i.test(href)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          return false;
+        }
+      }, true);
+
       // Prevent top-level navigation redirects
-      window.onbeforeunload = null;
-      Object.defineProperty(window, 'onbeforeunload', {
+      try {
+        window.onbeforeunload = null;
+        Object.defineProperty(window, 'onbeforeunload', {
           configurable: false,
           writeable: false,
           value: function() { return null; }
-      });
+        });
+      } catch (err) {}
 
-      // 2. Lightweight CSS + Selector Ad Removal (zero forced-reflow)
+      // 3. Block dynamically injected ad scripts (e.g. inside Nxsha / third-party embeds)
+      const adScriptRegex = /adsterra|propeller|monetag|popads|popcash|onclicka|tsyndicate|realsrv|acscdn|highperformanceformat|effectivegatecpm|topcreativeformat|doubleclick|googlesyndication|mgid|exoclick|juicyads/i;
+      const origCreateElement = document.createElement.bind(document);
+      document.createElement = function(tagName) {
+        const el = origCreateElement(tagName);
+        if (String(tagName).toLowerCase() === 'script') {
+          const origSetAttr = el.setAttribute.bind(el);
+          el.setAttribute = function(k, v) {
+            if (k === 'src' && adScriptRegex.test(String(v))) return;
+            return origSetAttr(k, v);
+          };
+          try {
+            Object.defineProperty(el, 'src', {
+              set: function(v) {
+                if (!adScriptRegex.test(String(v))) origSetAttr('src', v);
+              },
+              get: function() { return el.getAttribute('src') || ''; }
+            });
+          } catch (e) {}
+        }
+        return el;
+      };
+
+      // 4. Lightweight CSS + MutationObserver Ad & Click-Overlay Removal
+      const adSelectors = '.ad-container,.adsbygoogle,.overlay-ad,#over_container,.popunder,.popup,#vrt-ads,.mgid-ads,.ad-box,[id*="ad_overlay"],[class*="ad-overlay"],[class*="pop-overlay"]';
       const styleEl = document.createElement('style');
-      styleEl.textContent = '.ad-container,.adsbygoogle,.overlay-ad,#over_container,.popunder,.popup,#vrt-ads,.mgid-ads,.ad-box{display:none!important;pointer-events:none!important;}';
+      styleEl.textContent = adSelectors + '{display:none!important;pointer-events:none!important;visibility:hidden!important;}';
       (document.head || document.documentElement).appendChild(styleEl);
 
-      const adSelectors = '.ad-container,.adsbygoogle,.overlay-ad,#over_container,.popunder,.popup,#vrt-ads,.mgid-ads,.ad-box';
       const cleanDOM = () => {
         document.querySelectorAll(adSelectors).forEach(el => el.remove());
+        document.querySelectorAll('iframe').forEach(frame => {
+          var src = frame.getAttribute('src') || '';
+          if (adScriptRegex.test(src)) frame.remove();
+        });
       };
 
       cleanDOM();
-      setInterval(cleanDOM, 3000);
+      setInterval(cleanDOM, 1800);
     })();
     true;
   `;
@@ -308,7 +389,96 @@ const WatchMovieScreen = () => {
 
   const safeIndex = selectedServer < dynamicServers.length ? selectedServer : 0;
   const currentServer = dynamicServers[safeIndex];
-  const streamUrl = currentServer.url(tmdbId, effectiveImdbId);
+  const streamUrl = currentServer?.url() || '';
+
+  const saveWatchProgress = useCallback(
+    (currentTime: number, duration: number, ended = false) => {
+      if (!tmdbId) return;
+      const key = `watch-progress-${tmdbId}-${season}-${episode}`;
+      AsyncStorage.setItem(
+        key,
+        JSON.stringify({
+          tmdbId,
+          mediaType,
+          season,
+          episode,
+          currentTime: Number(currentTime) || 0,
+          duration: Number(duration) || 0,
+          ended: Boolean(ended),
+          updatedAt: Date.now(),
+        })
+      ).catch(() => {});
+    },
+    [tmdbId, mediaType, season, episode]
+  );
+
+  const handlePlayerPostMessage = useCallback(
+    (rawOrigin: string, rawData: any) => {
+      const origin = String(rawOrigin || '').toLowerCase();
+      let payload = rawData;
+      if (typeof payload === 'string') {
+        try {
+          payload = JSON.parse(payload);
+        } catch {
+          return;
+        }
+      }
+      if (!payload || typeof payload !== 'object') return;
+
+      if (origin.includes('embed.vidrift.net') || origin.includes('embed.vidrift.in')) {
+        if (payload.type === 'vidrift:progress' || payload.event === 'vidrift:progress') {
+          saveWatchProgress(payload.currentTime ?? payload.time, payload.duration, false);
+        } else if (payload.type === 'vidrift:ended' || payload.event === 'vidrift:ended') {
+          saveWatchProgress(payload.duration || 0, payload.duration || 0, true);
+        }
+        return;
+      }
+
+      if (origin.includes('framextv.')) {
+        if (payload.type === 'frameXTV:progress' || payload.event === 'frameXTV:progress') {
+          saveWatchProgress(payload.currentTime ?? payload.time, payload.duration, false);
+        } else if (payload.type === 'frameXTV:ended' || payload.event === 'frameXTV:ended') {
+          saveWatchProgress(payload.duration || 0, payload.duration || 0, true);
+        }
+        return;
+      }
+
+      if (origin.includes('vidbolt.xyz') || origin.includes('vidbolt.st')) {
+        const evt = payload.type || payload.event;
+        if (evt === 'timeupdate' || evt === 'durationchange') {
+          saveWatchProgress(payload.currentTime ?? payload.time, payload.duration, false);
+        } else if (evt === 'ended') {
+          saveWatchProgress(payload.duration || 0, payload.duration || 0, true);
+        }
+        return;
+      }
+
+      if (origin.includes('megaplay.buzz')) {
+        if (payload.channel === 'megacloud' && (payload.time !== undefined || payload.currentTime !== undefined)) {
+          saveWatchProgress(payload.time ?? payload.currentTime, payload.duration, false);
+        } else if (payload.type === 'watching-log') {
+          saveWatchProgress(payload.currentTime ?? payload.time, payload.duration, false);
+        }
+        return;
+      }
+
+      if (origin.includes('videasy.net') || origin.includes('videasy.xyz')) {
+        if (payload.progress !== undefined || payload.timestamp !== undefined) {
+          saveWatchProgress(payload.timestamp ?? payload.progress, payload.duration ?? 0, Boolean(payload.ended));
+        }
+      }
+    },
+    [saveWatchProgress]
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onMessage = (event: MessageEvent) => {
+      handlePlayerPostMessage(event.origin, event.data);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [handlePlayerPostMessage]);
 
   // Reveal player quickly even if background third-party scripts are still loading
   useEffect(() => {
@@ -457,13 +627,30 @@ const WatchMovieScreen = () => {
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         {/* Header Navigation */}
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => safeGoBack(navigation)}
+            activeOpacity={0.85}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
             <BlurView intensity={45} tint="dark" style={styles.backBtnBlur}>
               <ChevronLeft color="#FFF" size={24} />
             </BlurView>
           </TouchableOpacity>
-          <ThemeText style={styles.headerTitle} numberOfLines={1}>{t('streamingMovie')}</ThemeText>
-          <TouchableOpacity style={styles.shareBtn} onPress={openServerModal} activeOpacity={0.85}>
+          <ThemeText style={styles.headerTitle} numberOfLines={1}>
+            {isAnimeMovie
+              ? 'Streaming Anime Movie'
+              : isAnimeContent
+              ? `Streaming Anime · EP ${episode}`
+              : mediaType === 'tv'
+              ? `Streaming S${season} · E${episode}`
+              : t('streamingMovie')}
+          </ThemeText>
+          <TouchableOpacity
+            style={[styles.shareBtn, serverModalVisible && styles.shareBtnActive]}
+            onPress={openServerModal}
+            activeOpacity={0.85}
+          >
             <BlurView intensity={45} tint="dark" style={styles.backBtnBlur}>
               <Server color="#FFF" size={19} />
               <View style={styles.headerServerDot} />
@@ -492,7 +679,7 @@ const WatchMovieScreen = () => {
                   })
                 ) : (
                   <WebView
-                    key={`${safeIndex}-${tmdbId}-${streamUrl}`}
+                    key={`${safeIndex}-${tmdbId}-${season}-${episode}`}
                     source={{ uri: streamUrl }}
                     style={{ flex: 1, backgroundColor: 'black' }}
                     allowsFullscreenVideo={true}
@@ -503,6 +690,7 @@ const WatchMovieScreen = () => {
                     cacheMode="LOAD_DEFAULT"
                     thirdPartyCookiesEnabled={true}
                     setSupportMultipleWindows={false}
+                    injectedJavaScriptBeforeContentLoaded={injectedJS}
                     injectedJavaScript={injectedJS}
                     originWhitelist={['*']}
                     userAgent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -512,40 +700,75 @@ const WatchMovieScreen = () => {
                     }}
                     onLoadEnd={() => setIsReady(true)}
                     onError={() => setError(true)}
+                    onMessage={(e) => handlePlayerPostMessage(streamUrl, e.nativeEvent.data)}
                     mediaPlaybackRequiresUserAction={false}
                     onShouldStartLoadWithRequest={(request) => {
-                      const url = request.url.toLowerCase();
+                      const url = (request.url || '').toLowerCase();
 
-                      // Always allow the main streaming domains
-                      const allowedDomains = [
-                        'vidsrc.sh', 'hdplay4u.tv', 'vidlink.pro', 'embed.su', 'vidfast.pro',
-                        '111movies.com', 'vidsrc.pm', 'vidsrc.su', '2embed.cc',
-                        'vidsrc.wtf', 'vidsrc.mov', 'vidzee.wtf', 'vidrock.net',
-                        'vidnest.fun', 'drive.movie', 'autoembed.to',
-                        'videasy.xyz', 'movisu.app', 'vidbolt.st', 'vidbolt.xyz',
-                        'sinya.st', 'allflix.org', 'vidspeed.sbs', 'cinesrc.st',
-                        'vidy.st', 'vsembed.su', 'vidcore.io', 'multiembed.mov',
-                        'fprime.at', 'vidora.ac', 'cinevu.icu', '1embed.lol',
-                        'framextv.pro', 'vidsrc2.ru', 'framextv.xyz',
-                        'way2movies.xyz', 'zxcstream.cc', 'play.xpass.top',
-                        'mapple.fun', 'vidfast.vc', 'vidrift.in', 'vidstuck.cc',
-                        'vidqueen.st', 'vidcore.net', 'vidly.pro', 'screenscape.fun',
-                        'playapi.cyou', 'cinezo.live', 'vidup.to',
-                      ];
-
-                      if (allowedDomains.some(domain => url.includes(domain))) {
+                      if (!url || url === 'about:blank' || url.startsWith('blob:') || url.startsWith('data:')) {
                         return true;
+                      }
+
+                      // Block external app / store / scheme redirects
+                      if (
+                        url.startsWith('intent://') ||
+                        url.startsWith('market://') ||
+                        url.startsWith('itms-apps://') ||
+                        url.startsWith('mailto:') ||
+                        url.startsWith('tel:') ||
+                        url.startsWith('sms:')
+                      ) {
+                        return false;
                       }
 
                       const adDomains = [
                         'doubleclick.net', 'googlesyndication.com', 'googletagmanager.com',
                         'google-analytics.com', 'connect.facebook.net', 'mc.yandex.ru',
-                        'popads.net', 'adnxs.com', 'mobicow.com', 'adsterra',
-                        'propellerads', 'hilltopads', 'monetag', 'exoclick',
-                        'juicyads', 'betting', 'casino', 'tracking', 'propeller',
-                        'ad-system', 'fast-ads', 'analytics'
+                        'popads.net', 'popcash.net', 'adnxs.com', 'mobicow.com', 'adsterra',
+                        'propellerads', 'hilltopads', 'monetag', 'exoclick', 'juicyads',
+                        'adcash', 'admaven', 'onclicka', 'tsyndicate', 'realsrv', 'acscdn',
+                        'highperformanceformat', 'effectivegatecpm', 'topcreativeformat',
+                        'clickadilla', 'trafficjunky', 'mgid.com', 'taboola.com', 'outbrain.com',
+                        'betting', 'casino', '1xbet', 'melbet', 'stake.com', 'tracking',
+                        'propeller', 'ad-system', 'fast-ads', 'analytics', 'shorturl', 'bit.ly',
                       ];
-                      return !adDomains.some(domain => url.includes(domain));
+                      if (adDomains.some((domain) => url.includes(domain))) {
+                        return false;
+                      }
+
+                      // Always allow the main streaming & CDN player domains
+                      const allowedDomains = [
+                        'nxsha.space', 'modiplay.xyz', 'hdplay4u.net', 'hdplay4u.tv',
+                        'vidrift.net', 'vidrift.in', 'framextv.pro', 'framextv.xyz',
+                        'vid-src.top', 'mirrorboxapi.web.app', 'vidfast.vc', 'vidfast.pro',
+                        'vidbolt.xyz', 'vidbolt.st', 'tgvid.lovable.app', '0vidads.top',
+                        'vidlink.pro', 'aniflow.cc', 'vidnest.fun', 'megaplay.buzz',
+                        'vidsrc.su', 'vidora.ac', 'cinezo.live', 'vidstuck.st', 'vidstuck.cc',
+                        'zxcstream.cc', 'fprime.at', '111movies.net', '111movies.com',
+                        'vidqueen.st', 'mapple.fun', 'screenscape.fun', 'viduki.net',
+                        'vidsrc.mov', 'vidsrc.pm', 'videasy.xyz', 'vidrock.net',
+                        'superflix.to', 'vidup.to', 'movisu.app', 'vidspeed.sbs',
+                        'vidy.st', 'vidcore.net', 'vidcore.io', 'cinevu.icu',
+                        'way2movies.xyz', 'play.xpass.top', 'vidly.pro', 'playapi.cyou',
+                        'drive.movie', 'cinesrc.st', 'vidsrc.wtf',
+                        'vidsrc.sh', 'embed.su', '2embed.cc', 'vidzee.wtf',
+                        'autoembed.to', 'sinya.st', 'allflix.org', 'vsembed.su',
+                        'multiembed.mov', '1embed.lol', 'vidsrc2.ru',
+                        'megacloud', 'vidcloud', 'rabbitstream', 'vizcloud', 'filemoon',
+                        'streamtape', 'dood', 'googlevideo.com', 'cloudflare', 'akamai',
+                        '.m3u8', '.mp4',
+                      ];
+
+                      if (allowedDomains.some((domain) => url.includes(domain))) {
+                        return true;
+                      }
+
+                      // Block any top-frame user-click navigation to unknown external sites
+                      if ((request as any).navigationType === 'click') {
+                        return false;
+                      }
+
+                      return true;
                     }}
                   />
                 )
@@ -574,6 +797,76 @@ const WatchMovieScreen = () => {
               )}
             </View>
           </Animated.View>
+
+          {/* Season & Episode Switcher (TV Shows & Anime Series) */}
+          {(mediaType === 'tv' || (isAnimeContent && !isAnimeMovie)) && (
+            <View style={styles.episodePickerCard}>
+              <View style={styles.episodePickerHeader}>
+                <ThemeText style={styles.episodePickerTitle}>
+                  {isAniListOnly ? `Episodes (${seasonEpisodes.length || 12})` : `Season ${season} • Episode ${episode}`}
+                </ThemeText>
+                {!isAniListOnly && (detail?.number_of_seasons || 1) > 1 && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.seasonPillList}>
+                    {Array.from({ length: detail.number_of_seasons }, (_, idx) => idx + 1).map((sNum) => {
+                      const active = sNum === season;
+                      return (
+                        <TouchableOpacity
+                          key={`watch-s-${sNum}`}
+                          style={[styles.seasonChip, active && styles.seasonChipActive]}
+                          onPress={() => {
+                            setSeason(sNum);
+                            setEpisode(1);
+                            setIsReady(false);
+                          }}
+                        >
+                          <ThemeText style={[styles.seasonChipText, active && styles.seasonChipTextActive]}>
+                            S{sNum}
+                          </ThemeText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+              </View>
+
+              <FlatList
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.episodePillList}
+                initialNumToRender={12}
+                maxToRenderPerBatch={12}
+                windowSize={5}
+                data={
+                  seasonEpisodes.length > 0
+                    ? seasonEpisodes
+                    : Array.from({ length: 12 }, (_, idx) => ({
+                        episode_number: idx + 1,
+                        name: `Episode ${idx + 1}`,
+                      }))
+                }
+                keyExtractor={(ep) => `watch-ep-${season}-${ep.episode_number}`}
+                renderItem={({ item: ep }) => {
+                  const epNum = ep.episode_number;
+                  const active = epNum === episode;
+                  return (
+                    <TouchableOpacity
+                      style={[styles.epChip, active && styles.epChipActive]}
+                      onPress={() => {
+                        if (epNum === episode) return;
+                        setEpisode(epNum);
+                        setIsReady(false);
+                        setError(false);
+                      }}
+                    >
+                      <ThemeText style={[styles.epChipText, active && styles.epChipTextActive]}>
+                        EP {epNum}
+                      </ThemeText>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            </View>
+          )}
 
           {/* Movie Meta Information (matched to TrailerScreen) */}
           <View style={styles.infoSection}>
@@ -644,37 +937,62 @@ const WatchMovieScreen = () => {
         </ScrollView>
       </SafeAreaView>
 
-      {/* Small & Simple Server Drawer */}
+      {/* Menu-from-Button Server Selector Popover */}
       <Modal
         visible={serverModalVisible}
         transparent
         statusBarTranslucent
         navigationBarTranslucent
         animationType="none"
-        onRequestClose={closeServerModal}
+        onRequestClose={() => closeServerModal()}
       >
         <View style={styles.modalOverlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={closeServerModal} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => closeServerModal()} />
 
           <RNAnimated.View
             style={[
-              styles.serverSheetClip,
-              { transform: [{ translateY: serverSlideAnim }] },
+              styles.serverPopoverClip,
+              {
+                top: insets.top + 62,
+                opacity: serverMenuAnim,
+                transform: [
+                  {
+                    translateX: serverMenuAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [52, 0],
+                    }),
+                  },
+                  {
+                    translateY: serverMenuAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-34, 0],
+                    }),
+                  },
+                  {
+                    scale: serverMenuAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.35, 1],
+                    }),
+                  },
+                ],
+              },
             ]}
           >
-            <BlurView intensity={90} tint="dark" style={[styles.serverSheet, { paddingBottom: Math.max(insets.bottom, 14) + 6 }]}>
-              <View style={styles.serverDragZone} {...serverPanResponder.panHandlers}>
-                <View style={styles.sheetHandle} />
-                <View style={styles.serverSheetHeader}>
+            <BlurView intensity={85} tint="dark" style={styles.serverPopover}>
+              <View style={styles.serverSheetHeader}>
+                <View>
                   <ThemeText style={styles.sheetTitle}>Select Server</ThemeText>
-                  <View style={styles.serverCountBadge}>
-                    <View style={styles.activePulseDot} />
-                    <ThemeText style={styles.serverCountText}>{dynamicServers.length} Ready</ThemeText>
-                  </View>
+                  <ThemeText style={styles.serverActiveSub} numberOfLines={1}>
+                    Active: {currentServer.name}
+                  </ThemeText>
+                </View>
+                <View style={styles.serverCountBadge}>
+                  <View style={styles.activePulseDot} />
+                  <ThemeText style={styles.serverCountText}>{dynamicServers.length} Ready</ThemeText>
                 </View>
               </View>
 
-              <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 255 }}>
+              <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: Math.min(height * 0.45, 320) }}>
                 <View style={styles.serverRowList}>
                   {dynamicServers.map((server, index) => {
                     const isActive = safeIndex === index;
@@ -683,8 +1001,7 @@ const WatchMovieScreen = () => {
                         key={`modal-${server.id}-${server.name}`}
                         style={[styles.serverRowCard, isActive && styles.serverRowCardActive]}
                         onPress={() => {
-                          handleServerChange(index);
-                          closeServerModal();
+                          closeServerModal(() => handleServerChange(index));
                         }}
                         activeOpacity={0.82}
                       >
@@ -711,18 +1028,19 @@ const WatchMovieScreen = () => {
                   })}
                 </View>
               </ScrollView>
-
-              <TouchableOpacity
-                style={styles.closeServerSheetBtn}
-                onPress={closeServerModal}
-                activeOpacity={0.85}
-              >
-                <ThemeText style={styles.closeServerSheetText}>{t('close') || 'Close'}</ThemeText>
-              </TouchableOpacity>
             </BlurView>
           </RNAnimated.View>
         </View>
       </Modal>
+
+      <AdGuardDnsModal
+        visible={dnsModalVisible}
+        onContinue={handleDnsContinue}
+        onOpenGuide={() => {
+          setDnsModalVisible(false);
+          navigation.navigate('DnsGuide');
+        }}
+      />
     </View>
   );
 };
@@ -760,6 +1078,10 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.22)',
   },
   shareBtn: { width: 44, height: 44, borderRadius: 22, overflow: 'hidden' },
+  shareBtnActive: {
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+  },
   headerServerDot: {
     position: 'absolute',
     top: 9,
@@ -887,6 +1209,72 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.5)',
     fontSize: 13,
     fontWeight: '700',
+  },
+  episodePickerCard: {
+    marginHorizontal: 20,
+    marginBottom: 18,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  episodePickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    gap: 10,
+  },
+  episodePickerTitle: {
+    color: '#FFF',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  seasonPillList: {
+    gap: 6,
+  },
+  seasonChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  seasonChipActive: {
+    backgroundColor: Colors.primary,
+  },
+  seasonChipText: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  seasonChipTextActive: {
+    color: '#FFF',
+    fontWeight: '800',
+  },
+  episodePillList: {
+    gap: 8,
+  },
+  epChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  epChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  epChipText: {
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  epChipTextActive: {
+    color: '#FFF',
+    fontWeight: '800',
   },
   tabContainer: {
     flexDirection: 'row',
@@ -1051,43 +1439,46 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'transparent',
+    backgroundColor: 'rgba(0,0,0,0.28)',
   },
-  serverSheetClip: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+  serverPopoverClip: {
+    position: 'absolute',
+    right: 20,
+    width: Math.min(width - 36, 286),
+    borderRadius: 22,
     overflow: 'hidden',
-    backgroundColor: '#07080C',
-    borderTopWidth: 1,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
+    backgroundColor: 'rgba(12, 14, 20, 0.96)',
+    borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.16)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.68,
+    shadowRadius: 24,
+    elevation: 24,
   },
-  serverSheet: {
-    backgroundColor: 'rgba(8, 9, 14, 0.94)',
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    paddingBottom: 16,
-  },
-  sheetHandle: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.28)',
-    alignSelf: 'center',
-    marginBottom: 12,
+  serverPopover: {
+    backgroundColor: 'rgba(10, 12, 18, 0.88)',
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 10,
   },
   serverSheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 10,
+    paddingHorizontal: 2,
   },
   sheetTitle: {
     color: '#FFF',
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: '800',
+  },
+  serverActiveSub: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
   },
   serverCountBadge: {
     flexDirection: 'row',
@@ -1104,9 +1495,6 @@ const styles = StyleSheet.create({
     color: '#32D74B',
     fontSize: 10.5,
     fontWeight: '800',
-  },
-  serverDragZone: {
-    width: '100%',
   },
   serverRowList: {
     gap: 7,
@@ -1151,21 +1539,6 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  closeServerSheetBtn: {
-    marginTop: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 11,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.09)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
-  },
-  closeServerSheetText: {
-    color: '#FFF',
-    fontSize: 13,
-    fontWeight: '700',
   },
   qualityBadge: {
     alignSelf: 'center',

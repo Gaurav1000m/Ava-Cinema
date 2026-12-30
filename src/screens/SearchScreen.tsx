@@ -44,6 +44,8 @@ import Animated, {
 const { width } = Dimensions.get('window');
 
 const GENRES = [
+  { id: 10765, name: 'TV Shows', color: '#32D74B', sectionMediaType: 'tv', image: 'https://image.tmdb.org/t/p/w780/uDgy6hyPd82kOHh6I95FLtLnj6p.jpg' },
+  { id: 16, name: 'Anime', color: '#FF375F', sectionMediaType: 'anime', image: 'https://image.tmdb.org/t/p/w780/nTvM4mhqNlHIvUkI1gVnW6XP7GG.jpg' },
   { id: 28, name: 'action', color: '#FF3B30', image: 'https://image.tmdb.org/t/p/w780/tXNt66khUBZcusc22INKCeGRr4l.jpg' },
   { id: 35, name: 'comedy', color: '#FF9500', image: 'https://image.tmdb.org/t/p/w780/6IY6Ok90VrBR4Xnr9DIeCeeCYP2.jpg' },
   { id: 18, name: 'drama', color: '#AF52DE', image: 'https://image.tmdb.org/t/p/w780/vrc2qeRHFI4MHQ9AdiBjZtNLdxj.jpg' },
@@ -61,13 +63,11 @@ const MOODS = [
   { id: 'romantic', name: 'Romance', emoji: 'https://emojicdn.elk.sh/💖?style=apple', genreId: 10749 },
 ];
 
-const INITIAL_RECENT_SEARCHES = ['Interstellar', 'The Dark Knight', 'Inception', 'Avatar'];
-
 const SearchScreen = () => {
   const navigation = useNavigation<any>();
   const { t } = useLanguage();
   const [query, setQuery] = useState('');
-  const [recentSearches, setRecentSearches] = useState(INITIAL_RECENT_SEARCHES);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [imdbLookupMovie, setImdbLookupMovie] = useState<any | null>(null);
   const insets = useSafeAreaInsets();
   const { data: searchData, hdplayData, loading: searchLoading } = useSearch(query);
@@ -77,7 +77,7 @@ const SearchScreen = () => {
   const hdResults: HDPlay4uItem[] = (hdplayData?.results ?? []).filter(
     (item) => item.type !== 'series' && !item.link?.includes('/series/')
   );
-  const movieResults = results.filter((item: any) => item.media_type !== 'person' && item.media_type !== 'tv');
+  const movieResults = results.filter((item: any) => item.media_type !== 'person');
   const actorResults = results.filter((item: any) => item.media_type === 'person');
 
   useEffect(() => {
@@ -127,7 +127,10 @@ const SearchScreen = () => {
     try {
       const stored = await AsyncStorage.getItem('nexus_search_history');
       if (stored !== null) {
-        setRecentSearches(JSON.parse(stored));
+        const parsed = JSON.parse(stored);
+        setRecentSearches(Array.isArray(parsed) ? parsed : []);
+      } else {
+        setRecentSearches([]);
       }
     } catch (e) {
       console.error('Failed to load search history', e);
@@ -168,21 +171,14 @@ const SearchScreen = () => {
   };
 
   const addToHistory = (item: string) => {
-    if (!item.trim()) return;
+    const trimmed = item.trim();
+    if (!trimmed) return;
     setRecentSearches((prev) => {
-      const newList = [item, ...prev.filter((i) => i !== item)].slice(0, 10);
+      const newList = [trimmed, ...prev.filter((i) => i !== trimmed)].slice(0, 10);
       saveHistory(newList);
       return newList;
     });
   };
-
-  useEffect(() => {
-    if (query.trim() && results.length > 0) {
-      const timer = setTimeout(() => {
-      }, 2000);
-      return () => clearTimeout(timer);
-    }
-  }, [query, results]);
 
   const navigateToDetail = (item: any) => {
     triggerLight();
@@ -326,12 +322,12 @@ const SearchScreen = () => {
                  <ThemeText style={styles.sectionTitle}>{t('exploreCategories')}</ThemeText>
               </View>
               <View style={styles.genreGrid}>
-                {GENRES.map((genre) => (
+                {GENRES.map((genre: any) => (
                   <TouchableOpacity 
                     key={genre.id} 
                     style={styles.genreCard}
                     activeOpacity={0.88}
-                    onPress={() => navigation.navigate('MostPopular', { genre: t(genre.name), genreId: genre.id })}
+                    onPress={() => navigation.navigate('MostPopular', { genre: t(genre.name), genreId: genre.id, sectionMediaType: genre.sectionMediaType })}
                   >
                     <Image source={{ uri: genre.image }} style={styles.genreImage} resizeMode="cover" />
                     <LinearGradient

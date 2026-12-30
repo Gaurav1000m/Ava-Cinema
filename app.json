@@ -3,7 +3,7 @@
     "name": "ava-app",
     "slug": "ava-app",
     "scheme": "ava-app",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -22,6 +22,7 @@
     },
     "android": {
       "package": "com.gauravtnwr.nexus",
+      "versionCode": 2,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#111111"
@@ -50,10 +51,21 @@
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#111111"
+          "backgroundColor": "#000000"
         }
       ],
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-video",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "buildArchs": ["arm64-v8a"]
+          }
+        }
+      ]
     ],
     "extra": {
       "eas": {

@@ -33,6 +33,13 @@ import {
   fetchPersonMovies,
   fetchPersonImages,
   fetchBollywood,
+  fetchTrendingTV,
+  fetchPopularTV,
+  fetchIndianTV,
+  fetchAnimeTV,
+  fetchAnimeMovies,
+  fetchTVByGenre,
+  fetchAnimeByGenre,
   fetchPopularTv,
 } from '../services/tmdb';
 import {
@@ -46,13 +53,17 @@ import {
   HDPlay4uSearchResponse,
 } from '../services/hdplay4u';
 
-function useFetch<T>(fetcher: (lang: string) => Promise<T>, deps: any[] = []) {
+function useFetch<T>(fetcher: (lang: string) => Promise<T>, deps: any[] = [], enabled = true) {
   const { language } = useLanguage();
   const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -63,11 +74,15 @@ function useFetch<T>(fetcher: (lang: string) => Promise<T>, deps: any[] = []) {
     } finally {
       setLoading(false);
     }
-  }, [language, ...deps]);
+  }, [language, enabled, ...deps]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (enabled && data === null) {
+      load();
+    } else if (!enabled) {
+      setLoading(false);
+    }
+  }, [enabled, load]);
 
   return { data, loading, error, refetch: load };
 }
@@ -216,9 +231,11 @@ export const useSearch = (query: string, debounceMs = 400) => {
         const filteredTmdb = tmdbResult
           ? {
               ...tmdbResult,
-              results: (tmdbResult.results || []).filter(
-                (r: any) => r.media_type !== 'tv'
-              ),
+              results: (tmdbResult.results || []).map((r: any) => ({
+                ...r,
+                title: r.title || r.name || 'Untitled',
+                release_date: r.release_date || r.first_air_date || '',
+              })),
             }
           : null;
         const filteredHd = hdResult
@@ -243,8 +260,16 @@ export const useSearch = (query: string, debounceMs = 400) => {
   return { data, hdplayData, loading, error };
 };
 
-// ─── Combined home hook (parallel fetch) ─────────────────────────────────────
-export const useHomeData = () => {
+// ─── Combined home hook (lazy-loaded by active section) ─────────────────────
+export const useHomeData = (activeSection: 'movies' | 'tv' | 'anime' = 'movies') => {
+  const [loadedTv, setLoadedTv] = useState(activeSection === 'tv');
+  const [loadedAnime, setLoadedAnime] = useState(activeSection === 'anime');
+
+  useEffect(() => {
+    if (activeSection === 'tv') setLoadedTv(true);
+    if (activeSection === 'anime') setLoadedAnime(true);
+  }, [activeSection]);
+
   const trending = useTrending();
   const popular = usePopular();
   const upcoming = useUpcoming();
@@ -258,6 +283,22 @@ export const useHomeData = () => {
   const hdplayLatest = useHDPlayLatest();
   const hdplayMovies = useHDPlayMovies();
   const hdplayFilters = useHDPlayFilters();
+  const tvTrending = useFetch((lang) => fetchTrendingTV(1, lang), [], loadedTv);
+  const tvPopular = useFetch((lang) => fetchPopularTV(1, lang), [], loadedTv);
+  const tvIndian = useFetch((lang) => fetchIndianTV(1, lang), [], loadedTv);
+  const tvAction = useFetch((lang) => fetchTVByGenre(10759, 1, lang), [], loadedTv);
+  const tvSciFi = useFetch((lang) => fetchTVByGenre(10765, 1, lang), [], loadedTv);
+  const tvDrama = useFetch((lang) => fetchTVByGenre(18, 1, lang), [], loadedTv);
+  const tvComedy = useFetch((lang) => fetchTVByGenre(35, 1, lang), [], loadedTv);
+  const tvCrime = useFetch((lang) => fetchTVByGenre(80, 1, lang), [], loadedTv);
+  const tvMystery = useFetch((lang) => fetchTVByGenre(9648, 1, lang), [], loadedTv);
+  const tvFamily = useFetch((lang) => fetchTVByGenre(10751, 1, lang), [], loadedTv);
+  const tvDocumentary = useFetch((lang) => fetchTVByGenre(99, 1, lang), [], loadedTv);
+  const animeTV = useFetch((lang) => fetchAnimeTV(1, lang), [], loadedAnime);
+  const animeMovies = useFetch((lang) => fetchAnimeMovies(1, lang), [], loadedAnime);
+  const animeAction = useFetch((lang) => fetchAnimeByGenre(10759, 1, lang), [], loadedAnime);
+  const animeFantasy = useFetch((lang) => fetchAnimeByGenre(10765, 1, lang), [], loadedAnime);
+  const animeComedy = useFetch((lang) => fetchAnimeByGenre(35, 1, lang), [], loadedAnime);
 
   const loading = trending.loading || popular.loading || bollywood.loading;
   const error = trending.error || popular.error;
@@ -276,6 +317,22 @@ export const useHomeData = () => {
       horror.refetch(),
       hdplayLatest.refetch(),
       hdplayMovies.refetch(),
+      tvTrending.refetch(),
+      tvPopular.refetch(),
+      tvIndian.refetch(),
+      tvAction.refetch(),
+      tvSciFi.refetch(),
+      tvDrama.refetch(),
+      tvComedy.refetch(),
+      tvCrime.refetch(),
+      tvMystery.refetch(),
+      tvFamily.refetch(),
+      tvDocumentary.refetch(),
+      animeTV.refetch(),
+      animeMovies.refetch(),
+      animeAction.refetch(),
+      animeFantasy.refetch(),
+      animeComedy.refetch(),
     ]);
   };
 
@@ -293,6 +350,22 @@ export const useHomeData = () => {
     hdplayLatest,
     hdplayMovies,
     hdplayFilters,
+    tvTrending,
+    tvPopular,
+    tvIndian,
+    tvAction,
+    tvSciFi,
+    tvDrama,
+    tvComedy,
+    tvCrime,
+    tvMystery,
+    tvFamily,
+    tvDocumentary,
+    animeTV,
+    animeMovies,
+    animeAction,
+    animeFantasy,
+    animeComedy,
     loading,
     error,
     refresh,

@@ -87,7 +87,7 @@ export default function App() {
                   <AnimatedSplashScreen onFinish={() => setShowAnimatedSplash(false)} />
                 )}
                 <AppUpdateModal
-                  visible={showUpdateModal}
+                  visible={showUpdateModal && !showAnimatedSplash}
                   updateInfo={updateInfo}
                   onClose={() => setShowUpdateModal(false)}
                 />

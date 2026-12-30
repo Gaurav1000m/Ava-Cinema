@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   View, 
   StyleSheet, 
@@ -9,9 +9,12 @@ import {
   Dimensions,
   Platform,
   Share,
-  Alert,
   Modal,
-  Linking
+  Pressable,
+  Animated as RNAnimated,
+  Easing,
+  Linking,
+  FlatList,
 } from 'react-native';
 import ThemeText from '../components/ThemeText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -35,6 +38,16 @@ import {
   fetchMovieExternalIds,
   fetchCredits,
   fetchSimilar,
+  fetchTvDetail,
+  fetchTvExternalIds,
+  fetchTvCredits,
+  fetchTvSimilar,
+  fetchRecommendations,
+  fetchTvSeason,
+  fetchImages,
+  fetchTvImages,
+  pickMovieLogoUrl,
+  searchMulti,
   findByImdbId,
   posterUrl,
   avatarUrl,
@@ -42,6 +55,7 @@ import {
   formatRating,
   backdropUrl,
 } from '../services/tmdb';
+import { getAniListById, getAniListRecommendations, resolveAnimeIds } from '../services/anime';
 import {
   fetchHDPlayDetails,
   buildHDPlayUrl,
@@ -52,7 +66,10 @@ import { useWatchlist } from '../context/WatchlistContext';
 import { useLanguage } from '../context/LanguageContext';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { triggerLight, triggerSuccess, triggerSelection } from '../utils/haptics';
+import { safeGoBack } from '../utils/navigation';
 import { MovieCardSkeleton } from '../components/Skeleton';
+import CustomAlertModal from '../components/CustomAlertModal';
+import ReportIssueModal from '../components/ReportIssueModal';
 import ErrorState from '../components/ErrorState';
 
 const { width, height } = Dimensions.get('window');
@@ -72,8 +89,33 @@ const MovieDetailScreen = () => {
   const { t } = useLanguage();
   
   const initialMovie = route.params?.movie;
-  const initialMovieId = initialMovie?.id;
-  const initialMediaType = 'movie' as const;
+  const initialMovieId = initialMovie?.id ?? route.params?.id;
+  const isAniListOnly = Boolean(
+    initialMovie?.isAniListOnly ||
+      (typeof initialMovieId === 'string' && /^(al-|mal-)/i.test(initialMovieId))
+  );
+  const isAnime = Boolean(
+    isAniListOnly ||
+      initialMovie?.mediaType === 'anime' ||
+      initialMovie?.media_type === 'anime' ||
+      route.params?.mediaType === 'anime'
+  );
+  const isAnimeMovie = Boolean(
+    initialMovie?.isAnimeMovie ||
+      initialMovie?.format === 'MOVIE' ||
+      initialMovie?.genre === 'Anime Movie'
+  );
+  const initialMediaType: 'movie' | 'tv' =
+    isAnimeMovie
+      ? 'movie'
+      : isAnime ||
+        initialMovie?.mediaType === 'tv' ||
+        initialMovie?.media_type === 'tv' ||
+        route.params?.mediaType === 'tv' ||
+        initialMovie?.genre === 'TV Series' ||
+        Boolean(initialMovie?.first_air_date && !initialMovie?.release_date)
+      ? 'tv'
+      : 'movie';
 
   const [movieDetail, setMovieDetail] = useState<any>(initialMovie);
   const [resolvedTmdbId, setResolvedTmdbId] = useState<number>(initialMovieId);
@@ -85,6 +127,22 @@ const MovieDetailScreen = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [optionsVisible, setOptionsVisible] = useState(false);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [titleLogoUrl, setTitleLogoUrl] = useState<string | null>(null);
+  const [selectedSeason, setSelectedSeason] = useState(1);
+  const [episodesList, setEpisodesList] = useState<any[]>([]);
+  const [episodesLoading, setEpisodesLoading] = useState(false);
+  const [animeIds, setAnimeIds] = useState<{ anilistId: number | null; malId: number | null }>({
+    anilistId: initialMovie?.anilistId || null,
+    malId: initialMovie?.malId || null,
+  });
+  const optionsMenuAnim = useRef(new RNAnimated.Value(0)).current;
+  const [alertModal, setAlertModal] = useState<{
+    visible: boolean;
+    title: string;
+    message?: string;
+    variant?: 'info' | 'success' | 'warning' | 'danger' | 'update';
+  }>({ visible: false, title: '' });
 
   const movieId = resolvedTmdbId || initialMovieId;
   const isSaved = isInWatchlist(movieId);
@@ -126,12 +184,24 @@ const MovieDetailScreen = () => {
   };
 
   // Function to handle movie sharing
+  const buildShareUrl = () => {
+    if (isAniListOnly) {
+      if (animeIds.anilistId) return `https://anilist.co/anime/${animeIds.anilistId}`;
+      if (animeIds.malId) return `https://myanimelist.net/anime/${animeIds.malId}`;
+      const raw = String(movieId || '');
+      if (/^al-/i.test(raw)) return `https://anilist.co/anime/${raw.replace(/^al-/i, '')}`;
+      if (/^mal-/i.test(raw)) return `https://myanimelist.net/anime/${raw.replace(/^mal-/i, '')}`;
+    }
+    return `https://www.themoviedb.org/${initialMediaType}/${movieId}`;
+  };
+
   const handleShare = async () => {
     try {
-      const movieTitle = movieDetail?.title || initialMovie?.title || 'this movie';
-      const shareUrl = `https://www.themoviedb.org/movie/${movieId}`;
+      const movieTitle = movieDetail?.title || movieDetail?.name || initialMovie?.title || 'this title';
+      const shareUrl = buildShareUrl();
       const appDownloadUrl = 'https://github.com/Gaurav1000m/Ava-Cinema/releases';
-      const message = `Check out "${movieTitle}" on AVA Cinema!\n\n${movieDetail?.overview?.slice(0, 100) || ''}...\n\nWatch here: ${shareUrl}\nDownload AVA App: ${appDownloadUrl}`;
+      const typeLabel = isAnime ? 'Anime' : initialMediaType === 'tv' ? 'TV Show' : 'Movie';
+      const message = `Check out "${movieTitle}" (${typeLabel}) on AVA Cinema!\n\n${movieDetail?.overview?.slice(0, 100) || ''}...\n\nWatch here: ${shareUrl}\nDownload AVA App: ${appDownloadUrl}`;
       
       await Share.share({
         message,
@@ -140,37 +210,113 @@ const MovieDetailScreen = () => {
       });
       
     } catch (error: any) {
-      Alert.alert('Share Error', error.message);
+      setAlertModal({
+        visible: true,
+        title: 'Share Error',
+        message: error.message || 'Unable to share this title right now.',
+        variant: 'danger',
+      });
     }
   };
 
   const handleCopyLink = async () => {
     try {
-      const shareUrl = `https://www.themoviedb.org/movie/${movieId}`;
+      const shareUrl = buildShareUrl();
       await Share.share({
         message: shareUrl,
         url: shareUrl,
       });
-      setOptionsVisible(false);
+      closeOptionsMenu();
     } catch (error: any) {
-      Alert.alert('Error', error.message);
+      setAlertModal({
+        visible: true,
+        title: 'Error',
+        message: error.message || 'Unable to copy link.',
+        variant: 'danger',
+      });
     }
   };
 
   const handleOpenInBrowser = () => {
-    const url = `https://www.themoviedb.org/movie/${movieId}`;
+    const url = buildShareUrl();
     Linking.openURL(url);
-    setOptionsVisible(false);
+    closeOptionsMenu();
+  };
+
+  const closeOptionsMenu = (afterClose?: () => void) => {
+    RNAnimated.timing(optionsMenuAnim, {
+      toValue: 0,
+      duration: 160,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => {
+      setOptionsVisible(false);
+      afterClose?.();
+    });
   };
 
   const handleMoreOptions = () => {
+    if (optionsVisible) {
+      closeOptionsMenu();
+      return;
+    }
+    triggerSelection();
+    optionsMenuAnim.setValue(0);
     setOptionsVisible(true);
+    RNAnimated.spring(optionsMenuAnim, {
+      toValue: 1,
+      damping: 19,
+      stiffness: 290,
+      mass: 0.8,
+      useNativeDriver: true,
+    }).start();
   };
 
   const loadData = async () => {
     try {
       setLoading(true);
       setError(null);
+      setTitleLogoUrl(null);
+
+      if (isAniListOnly) {
+        const [alDetail, alRecs] = await Promise.all([
+          getAniListById(initialMovieId).catch(() => null),
+          getAniListRecommendations(initialMovieId).catch(() => []),
+        ]);
+        const resolved = alDetail || initialMovie;
+        if (!resolved) throw new Error('Failed to load anime details');
+        setMovieDetail(resolved);
+        if (alRecs.length > 0) setSimilar(alRecs.slice(0, 30));
+        setAnimeIds({
+          anilistId: resolved.anilistId || initialMovie?.anilistId || null,
+          malId: resolved.malId || initialMovie?.malId || null,
+        });
+        const epTotal = Math.max(1, Number(resolved.episodes) || 12);
+        setEpisodesList(
+          Array.from({ length: Math.min(epTotal, 100) }, (_, idx) => ({
+            episode_number: idx + 1,
+            name: `Episode ${idx + 1}`,
+            still_path: resolved.backdrop_path || resolved.poster_path || null,
+          }))
+        );
+        // Attempt TMDB logo lookup by title for AniList/MAL entries
+        if (resolved.title) {
+          searchMulti(resolved.title)
+            .then((sr) => {
+              const hit = sr?.results?.[0];
+              if (!hit?.id) return null;
+              return hit.media_type === 'movie'
+                ? fetchImages(hit.id)
+                : fetchTvImages(hit.id);
+            })
+            .then((imgs) => {
+              const logo = pickMovieLogoUrl(imgs);
+              if (logo) setTitleLogoUrl(logo);
+            })
+            .catch(() => {});
+        }
+        return;
+      }
 
       let tmdbId = initialMovieId;
       let imdbId = initialMovie?.imdbId;
@@ -187,20 +333,31 @@ const MovieDetailScreen = () => {
 
       if (!tmdbId && imdbId) {
         const found = await findByImdbId(imdbId).catch(() => null);
-        const hit = found?.movie_results?.[0];
+        const hit =
+          initialMediaType === 'tv'
+            ? found?.tv_results?.[0] || found?.movie_results?.[0]
+            : found?.movie_results?.[0] || found?.tv_results?.[0];
         if (hit?.id) tmdbId = hit.id;
       }
 
       setResolvedTmdbId(tmdbId);
 
-      const [detailRes, creditsRes, similarRes, extIdsRes] = tmdbId
+      const isTv = initialMediaType === 'tv';
+      const [detailRes, creditsRes, recRes1, recRes2, similarRes1, similarRes2, extIdsRes, imagesRes] = tmdbId
         ? await Promise.all([
-            fetchMovieDetail(tmdbId).catch(() => null),
-            fetchCredits(tmdbId).catch(() => null),
-            fetchSimilar(tmdbId).catch(() => null),
-            fetchMovieExternalIds(tmdbId).catch(() => null),
+            (isTv ? fetchTvDetail(tmdbId) : fetchMovieDetail(tmdbId)).catch(() => null),
+            (isTv ? fetchTvCredits(tmdbId) : fetchCredits(tmdbId)).catch(() => null),
+            fetchRecommendations(tmdbId, isTv ? 'tv' : 'movie', 1).catch(() => null),
+            fetchRecommendations(tmdbId, isTv ? 'tv' : 'movie', 2).catch(() => null),
+            (isTv ? fetchTvSimilar(tmdbId, 1) : fetchSimilar(tmdbId, 1)).catch(() => null),
+            (isTv ? fetchTvSimilar(tmdbId, 2) : fetchSimilar(tmdbId, 2)).catch(() => null),
+            (isTv ? fetchTvExternalIds(tmdbId) : fetchMovieExternalIds(tmdbId)).catch(() => null),
+            (isTv ? fetchTvImages(tmdbId) : fetchImages(tmdbId)).catch(() => null),
           ])
-        : [null, null, null, null];
+        : [null, null, null, null, null, null, null, null];
+
+      const resolvedLogo = pickMovieLogoUrl(imagesRes);
+      if (resolvedLogo) setTitleLogoUrl(resolvedLogo);
 
       if (extIdsRes?.imdb_id && !imdbId) {
         imdbId = extIdsRes.imdb_id;
@@ -211,6 +368,24 @@ const MovieDetailScreen = () => {
 
       if (detailRes) {
         setMovieDetail(detailRes);
+        const isAnimeRes =
+          isAnime ||
+          (isTv &&
+            detailRes?.original_language === 'ja' &&
+            Array.isArray(detailRes?.genres) &&
+            detailRes.genres.some((g: any) => g.id === 16));
+        if (isAnimeRes && (detailRes.title || detailRes.name)) {
+          resolveAnimeIds(
+            detailRes.title || detailRes.name,
+            releaseYear(detailRes.release_date || detailRes.first_air_date)
+          )
+            .then((ids) => {
+              if (ids.anilistId || ids.malId) {
+                setAnimeIds({ anilistId: ids.anilistId, malId: ids.malId });
+              }
+            })
+            .catch(() => {});
+        }
       } else if (!hdData && !initialMovie) {
         throw new Error('Failed to load movie details');
       }
@@ -228,7 +403,19 @@ const MovieDetailScreen = () => {
         );
       }
 
-      if (similarRes?.results) setSimilar(similarRes.results.slice(0, 10));
+      const mergedRelated: any[] = [];
+      const seenRel = new Set<string>();
+      for (const item of [
+        ...(recRes1?.results || []),
+        ...(recRes2?.results || []),
+        ...(similarRes1?.results || []),
+        ...(similarRes2?.results || []),
+      ]) {
+        if (!item?.id || seenRel.has(String(item.id))) continue;
+        seenRel.add(String(item.id));
+        mergedRelated.push(item);
+      }
+      if (mergedRelated.length > 0) setSimilar(mergedRelated.slice(0, 30));
 
       // Fetch direct stream details (if not already loaded) & OMDb/IMDb enrichment in parallel
       const titleForLookup = detailRes?.title || hdData?.title || initialMovie?.title;
@@ -242,7 +429,7 @@ const MovieDetailScreen = () => {
           imdbId,
           title: titleForLookup,
           year: yearForLookup,
-          mediaType: 'movie',
+          mediaType: initialMediaType,
         }).catch(() => null),
       ]);
 
@@ -264,7 +451,28 @@ const MovieDetailScreen = () => {
   useEffect(() => {
     if (!initialMovieId && !initialMovie?.hdplay4uUrl && !initialMovie?.imdbId) return;
     loadData();
-  }, [initialMovieId, initialMovie?.hdplay4uUrl, initialMovie?.imdbId]);
+  }, [initialMovieId, initialMediaType, initialMovie?.hdplay4uUrl, initialMovie?.imdbId]);
+
+  useEffect(() => {
+    if (isAniListOnly || initialMediaType !== 'tv' || !resolvedTmdbId || typeof resolvedTmdbId !== 'number') {
+      return;
+    }
+    let active = true;
+    setEpisodesLoading(true);
+    fetchTvSeason(resolvedTmdbId, selectedSeason)
+      .then((res) => {
+        if (active) setEpisodesList(res?.episodes || []);
+      })
+      .catch(() => {
+        if (active) setEpisodesList([]);
+      })
+      .finally(() => {
+        if (active) setEpisodesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAniListOnly, initialMediaType, resolvedTmdbId, selectedSeason]);
 
   const rating = movieDetail?.vote_average
     ? formatRating(movieDetail.vote_average)
@@ -305,7 +513,7 @@ const MovieDetailScreen = () => {
         contentContainerStyle={styles.scrollContent}
       >
         {/* Immersive Backdrop */}
-         <View style={[styles.backdropContainer, { height: 590 }]}>
+         <View style={[styles.backdropContainer, { height: 625 }]}>
             <Image 
               source={{ uri: backdropUrl(movieDetail?.backdrop_path || hdplayDetail?.backdrop || movieDetail?.poster_path || initialMovie?.backdropPath || initialMovie?.posterPath) }} 
               style={styles.backdropImage} 
@@ -315,8 +523,35 @@ const MovieDetailScreen = () => {
               style={styles.backdropGradient}
             />
            
+           {/* Static In-Page Back & Options Buttons */}
+           <View style={[styles.floatingHeader, { top: insets.top + 10 }]}>
+              <TouchableOpacity 
+                style={styles.headerBtn} 
+                activeOpacity={0.82}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                onPress={() => {
+                  triggerLight();
+                  safeGoBack(navigation);
+                }}
+              >
+                 <BlurView intensity={20} tint="dark" style={styles.headerBtnBlur}>
+                    <ChevronLeft color="#FFF" size={24} />
+                 </BlurView>
+              </TouchableOpacity>
+              
+              <TouchableOpacity
+                style={[styles.headerBtn, optionsVisible && styles.headerBtnActive]}
+                onPress={handleMoreOptions}
+                activeOpacity={0.82}
+              >
+                 <BlurView intensity={25} tint="dark" style={styles.headerBtnBlur}>
+                    <MoreHorizontal color="#FFF" size={24} />
+                 </BlurView>
+              </TouchableOpacity>
+           </View>
+
            {/* Centered Poster Card */}
-           <View style={[styles.centeredPosterContainer, { top: Math.max(insets.top + 56, 96) }]}>
+           <View style={[styles.centeredPosterContainer, { top: Math.max(insets.top + 76, 116) }]}>
               <Animated.View entering={FadeInDown.delay(200).springify()} style={styles.posterWrapper}>
                  <Image 
                    source={{ uri: posterUrl(movieDetail?.poster_path || hdplayDetail?.poster || initialMovie?.posterPath || movieDetail?.backdrop_path) }} 
@@ -326,15 +561,26 @@ const MovieDetailScreen = () => {
            </View>
 
            <View style={styles.backdropInfo}>
-              <Animated.View entering={FadeInDown.delay(300)}>
-                <ThemeText 
-                  style={[styles.title, { textAlign: 'center' }]} 
-                  numberOfLines={2}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                >
-                   {movieDetail?.title || movieDetail?.name}
-                </ThemeText>
+              <Animated.View entering={FadeInDown.delay(300)} style={{ width: '100%', alignItems: 'center' }}>
+                {titleLogoUrl ? (
+                  <View style={styles.titleLogoWrap}>
+                    <Image
+                      source={{ uri: titleLogoUrl }}
+                      style={styles.titleLogoImg}
+                      resizeMode="contain"
+                      onError={() => setTitleLogoUrl(null)}
+                    />
+                  </View>
+                ) : (
+                  <ThemeText 
+                    style={[styles.title, { textAlign: 'center' }]} 
+                    numberOfLines={2}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                  >
+                     {movieDetail?.title || movieDetail?.name}
+                  </ThemeText>
+                )}
                 
                 <View style={[styles.metaRow, { justifyContent: 'center' }]}>
                    <View style={styles.ratingBadge}>
@@ -368,7 +614,13 @@ const MovieDetailScreen = () => {
                navigation.navigate('WatchMovie', {
                  movieId,
                  imdbId: resolvedImdbId || hdplayDetail?.imdb_id || imdbData?.imdbId,
-                 mediaType: initialMediaType,
+                 mediaType: isAnime ? 'anime' : initialMediaType,
+                 isAnimeMovie,
+                 season: selectedSeason,
+                 episode: 1,
+                 anilistId: animeIds.anilistId,
+                 malId: animeIds.malId,
+                 isAniListOnly,
                  hdplay4uUrl: initialMovie?.hdplay4uUrl || hdplayDetail?.url,
                  movie: movieDetail || initialMovie,
                });
@@ -381,7 +633,13 @@ const MovieDetailScreen = () => {
               >
                  <Play color="#FFF" size={20} fill="#FFF" />
                  <ThemeText style={styles.playBtnText}>
-                   {t('watchMovie')}{' '}
+                   {isAnimeMovie
+                     ? 'Watch Anime Movie'
+                     : isAnime
+                     ? `Watch Anime · EP 1`
+                     : initialMediaType === 'tv'
+                     ? `Watch S${selectedSeason} · E1`
+                     : t('watchMovie')}
                  </ThemeText>
               </LinearGradient>
            </TouchableOpacity>
@@ -493,6 +751,100 @@ const MovieDetailScreen = () => {
            </ThemeText>
         </View>
 
+        {/* Seasons & Episodes Section (TV Shows & Anime Series) */}
+        {(initialMediaType === 'tv' || (isAnime && !isAnimeMovie)) && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <ThemeText style={styles.sectionTitle}>Episodes</ThemeText>
+              {!isAniListOnly && (movieDetail?.number_of_seasons || 1) > 1 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.seasonPillsRow}>
+                  {Array.from({ length: movieDetail.number_of_seasons }, (_, idx) => idx + 1).map((sNum) => {
+                    const active = sNum === selectedSeason;
+                    return (
+                      <TouchableOpacity
+                        key={`season-${sNum}`}
+                        style={[styles.seasonPill, active && styles.seasonPillActive]}
+                        onPress={() => {
+                          triggerSelection();
+                          setSelectedSeason(sNum);
+                        }}
+                      >
+                        <ThemeText style={[styles.seasonPillText, active && styles.seasonPillTextActive]}>
+                          S{sNum}
+                        </ThemeText>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
+
+            {episodesLoading ? (
+              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 16 }} />
+            ) : (
+              <FlatList
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.episodesScroll}
+                initialNumToRender={10}
+                maxToRenderPerBatch={10}
+                windowSize={5}
+                data={
+                  episodesList.length > 0
+                    ? episodesList
+                    : Array.from({ length: 12 }, (_, idx) => ({
+                        episode_number: idx + 1,
+                        name: `Episode ${idx + 1}`,
+                      }))
+                }
+                keyExtractor={(ep) => `ep-${selectedSeason}-${ep.episode_number}`}
+                renderItem={({ item: ep }) => {
+                  const epNum = ep.episode_number;
+                  const thumb = ep.still_path ? posterUrl(ep.still_path) : posterUrl(movieDetail?.backdrop_path || movieDetail?.poster_path);
+                  return (
+                    <TouchableOpacity
+                      style={styles.episodeCard}
+                      activeOpacity={0.85}
+                      onPress={() => {
+                        triggerLight();
+                        addToHistory(movieDetail || initialMovie);
+                        navigation.navigate('WatchMovie', {
+                          movieId,
+                          imdbId: resolvedImdbId || hdplayDetail?.imdb_id || imdbData?.imdbId,
+                          mediaType: isAnime ? 'anime' : initialMediaType,
+                          isAnimeMovie,
+                          season: selectedSeason,
+                          episode: epNum,
+                          anilistId: animeIds.anilistId,
+                          malId: animeIds.malId,
+                          isAniListOnly,
+                          movie: movieDetail || initialMovie,
+                        });
+                      }}
+                    >
+                      <View style={styles.episodeThumbWrap}>
+                        {thumb ? (
+                          <Image source={{ uri: thumb }} style={styles.episodeThumb} />
+                        ) : (
+                          <View style={[styles.episodeThumb, { backgroundColor: '#161822' }]} />
+                        )}
+                        <LinearGradient colors={['transparent', 'rgba(0,0,0,0.8)']} style={StyleSheet.absoluteFill} />
+                        <View style={styles.episodePlayBadge}>
+                          <Play color="#FFF" size={12} fill="#FFF" />
+                        </View>
+                        <ThemeText style={styles.episodeNumOverlay}>EP {epNum}</ThemeText>
+                      </View>
+                      <ThemeText style={styles.episodeTitle} numberOfLines={1}>
+                        {ep.name || `Episode ${epNum}`}
+                      </ThemeText>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            )}
+          </View>
+        )}
+
         {/* Cast Section */}
         <View style={styles.section}>
            <View style={styles.sectionHeader}>
@@ -519,123 +871,204 @@ const MovieDetailScreen = () => {
         </View>
 
         {/* More Like This */}
-        <View style={[styles.section, { marginBottom: 100 }]}>
-           <ThemeText style={styles.sectionTitle}>{t('moreLikeThis')}</ThemeText>
-           <View style={styles.similarGrid}>
+        {similar.length > 0 && (
+          <View style={[styles.section, { marginBottom: 100 }]}>
+            <ThemeText style={styles.sectionTitle}>{t('moreLikeThis')}</ThemeText>
+            <View style={styles.similarGrid}>
               {similar.map((item) => (
-                <TouchableOpacity 
-                  key={item.id} 
+                <TouchableOpacity
+                  key={String(item.id)}
                   style={styles.similarCard}
-                  onPress={() => navigation.push('MovieDetail', { movie: item })}
+                  activeOpacity={0.85}
+                  onPress={() =>
+                    navigation.push('MovieDetail', {
+                      movie: {
+                        ...item,
+                        mediaType: item.media_type || (isAnime ? 'anime' : initialMediaType),
+                        isAniListOnly: Boolean(item.isAniListOnly),
+                        anilistId: item.anilistId || null,
+                        malId: item.malId || null,
+                        episodes: item.episodes || null,
+                        format: item.format || null,
+                        posterPath: item.poster_path,
+                        backdropPath: item.backdrop_path,
+                      },
+                    })
+                  }
                 >
                   <Image source={{ uri: posterUrl(item.poster_path || item.backdrop_path) }} style={styles.similarImage} />
                   <LinearGradient
-                    colors={['transparent', 'rgba(0,0,0,0.6)']}
+                    colors={['transparent', 'rgba(0,0,0,0.72)']}
                     style={StyleSheet.absoluteFill}
                   />
                   <View style={styles.similarRating}>
-                     <StarIcon size={10} color="#FFD700" fill="#FFD700" />
-                     <ThemeText style={styles.similarRatingText}>{formatRating(item.vote_average)}</ThemeText>
+                    <StarIcon size={10} color="#FFD700" fill="#FFD700" />
+                    <ThemeText style={styles.similarRatingText}>{formatRating(item.vote_average)}</ThemeText>
                   </View>
+                  <ThemeText style={styles.similarTitleOverlay} numberOfLines={1}>
+                    {item.title || item.name}
+                  </ThemeText>
                 </TouchableOpacity>
               ))}
-           </View>
-        </View>
+            </View>
+          </View>
+        )}
       </ScrollView>
 
-      {/* Floating Header */}
-      <View style={[styles.floatingHeader, { top: insets.top + 10 }]}>
-         <TouchableOpacity 
-           style={styles.headerBtn} 
-           onPress={() => {
-             triggerLight();
-             navigation.goBack();
-           }}
-         >
-            <BlurView intensity={20} tint="dark" style={styles.headerBtnBlur}>
-               <ChevronLeft color="#FFF" size={24} />
-            </BlurView>
-         </TouchableOpacity>
-         
-         <TouchableOpacity style={styles.headerBtn} onPress={handleMoreOptions}>
-            <BlurView intensity={20} tint="dark" style={styles.headerBtnBlur}>
-               <MoreHorizontal color="#FFF" size={24} />
-            </BlurView>
-         </TouchableOpacity>
-      </View>
-
-      {/* Advanced Options Bottom Sheet */}
+      {/* Menu-from-Button Advanced Options Popover */}
       <Modal
         visible={optionsVisible}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setOptionsVisible(false)}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="none"
+        onRequestClose={() => closeOptionsMenu()}
       >
-        <TouchableOpacity 
-          style={styles.modalOverlay} 
-          activeOpacity={1} 
-          onPress={() => setOptionsVisible(false)}
-        >
-          <BlurView intensity={40} tint="dark" style={styles.bottomSheet}>
-            <View style={styles.sheetHandle} />
-            
-            <ThemeText style={styles.sheetTitle}>{t('advancedOptions')}</ThemeText>
-            
-            <View style={styles.sheetOptions}>
-              <TouchableOpacity 
-                style={styles.sheetItem} 
-                onPress={() => { toggleSave(); setOptionsVisible(false); }}
+        <View style={styles.menuOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => closeOptionsMenu()} />
+
+          <RNAnimated.View
+            style={[
+              styles.optionsPopover,
+              {
+                top: insets.top + 60,
+                opacity: optionsMenuAnim,
+                transform: [
+                  {
+                    translateX: optionsMenuAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [44, 0],
+                    }),
+                  },
+                  {
+                    translateY: optionsMenuAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-28, 0],
+                    }),
+                  },
+                  {
+                    scale: optionsMenuAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.35, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <BlurView intensity={75} tint="dark" style={styles.popoverBlur}>
+              <ThemeText style={styles.popoverHeader}>{t('advancedOptions')}</ThemeText>
+
+              <TouchableOpacity
+                style={[styles.popoverItem, styles.popoverItemBorder]}
+                activeOpacity={0.78}
+                onPress={() => {
+                  toggleSave();
+                  closeOptionsMenu();
+                }}
               >
-                <View style={[styles.sheetIconWrapper, { backgroundColor: isSaved ? 'rgba(0,102,255,0.15)' : 'rgba(255,255,255,0.05)' }]}>
-                  <Bookmark color={isSaved ? Colors.primary : '#FFF'} size={20} fill={isSaved ? Colors.primary : 'transparent'} />
+                <View
+                  style={[
+                    styles.popoverIconBox,
+                    isSaved && { backgroundColor: 'rgba(0,122,255,0.2)' },
+                  ]}
+                >
+                  <Bookmark
+                    color={isSaved ? Colors.primary : '#FFF'}
+                    size={17}
+                    fill={isSaved ? Colors.primary : 'transparent'}
+                  />
                 </View>
-                <ThemeText style={styles.sheetItemText}>{isSaved ? t('removeFromLibrary') : t('addToLibrary')}</ThemeText>
+                <ThemeText style={styles.popoverItemText} numberOfLines={1}>
+                  {isSaved ? t('removeFromLibrary') : t('addToLibrary')}
+                </ThemeText>
               </TouchableOpacity>
 
-              <TouchableOpacity 
-                style={styles.sheetItem} 
-                onPress={() => { toggleWatched(movieDetail || initialMovie); setOptionsVisible(false); }}
+              <TouchableOpacity
+                style={[styles.popoverItem, styles.popoverItemBorder]}
+                activeOpacity={0.78}
+                onPress={() => {
+                  toggleWatched(movieDetail || initialMovie);
+                  closeOptionsMenu();
+                }}
               >
-                <View style={[styles.sheetIconWrapper, { backgroundColor: isWatchedMovie ? 'rgba(0,255,102,0.15)' : 'rgba(255,255,255,0.05)' }]}>
-                  <Play color={isWatchedMovie ? '#00FF66' : '#FFF'} size={20} fill={isWatchedMovie ? '#00FF66' : 'transparent'} />
+                <View
+                  style={[
+                    styles.popoverIconBox,
+                    isWatchedMovie && { backgroundColor: 'rgba(0,255,102,0.18)' },
+                  ]}
+                >
+                  <Play
+                    color={isWatchedMovie ? '#00FF66' : '#FFF'}
+                    size={17}
+                    fill={isWatchedMovie ? '#00FF66' : 'transparent'}
+                  />
                 </View>
-                <ThemeText style={styles.sheetItemText}>{isWatchedMovie ? t('markAsUnwatched') : t('markAsWatched')}</ThemeText>
+                <ThemeText style={styles.popoverItemText} numberOfLines={1}>
+                  {isWatchedMovie ? t('markAsUnwatched') : t('markAsWatched')}
+                </ThemeText>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.sheetItem} onPress={handleCopyLink}>
-                <View style={styles.sheetIconWrapper}>
-                  <Clock color="#FFF" size={20} />
-                </View>
-                <ThemeText style={styles.sheetItemText}>{t('copyShareLink')}</ThemeText>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.sheetItem} onPress={handleOpenInBrowser}>
-                <View style={styles.sheetIconWrapper}>
-                  <Calendar color="#FFF" size={20} />
-                </View>
-                <ThemeText style={styles.sheetItemText}>{t('viewOnTMDB')}</ThemeText>
-              </TouchableOpacity>
-
-              <TouchableOpacity 
-                style={styles.sheetItem} 
-                onPress={() => { setOptionsVisible(false); Alert.alert("Reported", "Thank you for your feedback!"); }}
+              <TouchableOpacity
+                style={[styles.popoverItem, styles.popoverItemBorder]}
+                activeOpacity={0.78}
+                onPress={handleCopyLink}
               >
-                <View style={styles.sheetIconWrapper}>
-                  <Share2 color="#FFF" size={20} />
+                <View style={styles.popoverIconBox}>
+                  <Clock color="#FFF" size={17} />
                 </View>
-                <ThemeText style={styles.sheetItemText}>{t('reportIssue')}</ThemeText>
+                <ThemeText style={styles.popoverItemText} numberOfLines={1}>
+                  {t('copyShareLink')}
+                </ThemeText>
               </TouchableOpacity>
-            </View>
 
-            <TouchableOpacity 
-              style={styles.closeSheetBtn} 
-              onPress={() => setOptionsVisible(false)}
-            >
-              <ThemeText style={styles.closeSheetText}>{t('close')}</ThemeText>
-            </TouchableOpacity>
-          </BlurView>
-        </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.popoverItem, styles.popoverItemBorder]}
+                activeOpacity={0.78}
+                onPress={handleOpenInBrowser}
+              >
+                <View style={styles.popoverIconBox}>
+                  <Calendar color="#FFF" size={17} />
+                </View>
+                <ThemeText style={styles.popoverItemText} numberOfLines={1}>
+                  {isAniListOnly ? 'View on AniList' : t('viewOnTMDB')}
+                </ThemeText>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.popoverItem}
+                activeOpacity={0.78}
+                onPress={() =>
+                  closeOptionsMenu(() => {
+                    setReportModalVisible(true);
+                  })
+                }
+              >
+                <View style={styles.popoverIconBox}>
+                  <Share2 color="#FFF" size={17} />
+                </View>
+                <ThemeText style={styles.popoverItemText} numberOfLines={1}>
+                  {t('reportIssue')}
+                </ThemeText>
+              </TouchableOpacity>
+            </BlurView>
+          </RNAnimated.View>
+        </View>
       </Modal>
+
+      <CustomAlertModal
+        visible={alertModal.visible}
+        title={alertModal.title}
+        message={alertModal.message}
+        variant={alertModal.variant}
+        onClose={() => setAlertModal((prev) => ({ ...prev, visible: false }))}
+      />
+
+      <ReportIssueModal
+        visible={reportModalVisible}
+        contextTitle={`[${isAnimeMovie ? 'Anime Movie' : isAnime ? 'Anime' : initialMediaType === 'tv' ? 'TV Show' : 'Movie'}] ${movieDetail?.title || movieDetail?.name || initialMovie?.title || ''} (#${movieId})`}
+        onClose={() => setReportModalVisible(false)}
+      />
     </View>
   );
 };
@@ -690,6 +1123,17 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     resizeMode: 'cover',
+  },
+  titleLogoWrap: {
+    width: '82%',
+    height: 68,
+    marginBottom: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  titleLogoImg: {
+    width: '100%',
+    height: '100%',
   },
   title: {
     color: '#FFF',
@@ -768,7 +1212,7 @@ const styles = StyleSheet.create({
   },
   mainActionContainer: {
     paddingHorizontal: 25,
-    marginTop: 10,
+    marginTop: 18,
     gap: 12,
   },
   watchMovieBtn: {
@@ -932,7 +1376,8 @@ const styles = StyleSheet.create({
     right: 20,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    zIndex: 100,
+    zIndex: 250,
+    elevation: 50,
   },
   headerBtn: {
     width: 44,
@@ -1015,6 +1460,146 @@ const styles = StyleSheet.create({
   closeSheetText: {
     color: 'rgba(255,255,255,0.5)',
     fontSize: 15,
+    fontWeight: '700',
+  },
+  headerBtnActive: {
+    borderColor: 'rgba(0, 122, 255, 0.75)',
+  },
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  optionsPopover: {
+    position: 'absolute',
+    right: 20,
+    width: 245,
+    borderRadius: 20,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.55,
+    shadowRadius: 24,
+    elevation: 22,
+  },
+  popoverBlur: {
+    backgroundColor: 'rgba(10, 12, 18, 0.92)',
+    paddingVertical: 8,
+  },
+  popoverHeader: {
+    color: 'rgba(255,255,255,0.45)',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 8,
+  },
+  popoverItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  popoverItemBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  popoverIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  popoverItemText: {
+    flex: 1,
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  seasonPillsRow: {
+    gap: 8,
+    paddingLeft: 12,
+  },
+  seasonPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  seasonPillActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  seasonPillText: {
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  seasonPillTextActive: {
+    color: '#FFF',
+    fontWeight: '800',
+  },
+  episodesScroll: {
+    gap: 12,
+    paddingRight: 16,
+  },
+  episodeCard: {
+    width: 165,
+  },
+  episodeThumbWrap: {
+    width: 165,
+    height: 98,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#14161F',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    marginBottom: 7,
+    justifyContent: 'flex-end',
+  },
+  episodeThumb: {
+    ...StyleSheet.absoluteFill,
+    width: '100%',
+    height: '100%',
+  },
+  episodePlayBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(0, 122, 255, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  episodeNumOverlay: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '900',
+    paddingHorizontal: 9,
+    paddingBottom: 7,
+  },
+  episodeTitle: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  similarTitleOverlay: {
+    position: 'absolute',
+    left: 7,
+    right: 7,
+    bottom: 7,
+    color: '#FFF',
+    fontSize: 11,
     fontWeight: '700',
   },
   multiApiCard: {

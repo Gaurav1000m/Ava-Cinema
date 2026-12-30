@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -7,21 +7,23 @@ import {
   ActivityIndicator,
   useWindowDimensions,
   StatusBar,
+  Platform,
 } from 'react-native';
 import ThemeText from '../components/ThemeText';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import ErrorState from '../components/ErrorState';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Play,
   Star as StarIcon,
   Flame,
   ChevronDown,
-  RefreshCcw,
   Info,
   Calendar,
 } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
-import { useNowPlaying } from '../hooks/useTMDB';
+import { useHomeData, useNowPlaying } from '../hooks/useTMDB';
+import { GlidingTabBar } from '../components/MotionUI';
 import { posterUrl, releaseYear, formatRating, backdropUrl } from '../services/tmdb';
 import { TMDBMovie } from '../types/tmdb';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -34,6 +36,8 @@ import Animated, {
   useAnimatedScrollHandler,
   Extrapolation,
   SharedValue,
+  withTiming,
+  Easing,
 } from 'react-native-reanimated';
 
 const SpotlightItem = ({
@@ -55,8 +59,8 @@ const SpotlightItem = ({
 
   const rStyle = useAnimatedStyle(() => {
     const inputRange = [(index - 1) * height, index * height, (index + 1) * height];
-    const scale = interpolate(scrollY.value, inputRange, [0.92, 1, 0.92], Extrapolation.CLAMP);
-    const opacity = interpolate(scrollY.value, inputRange, [0.45, 1, 0.45], Extrapolation.CLAMP);
+    const scale = interpolate(scrollY.value, inputRange, [0.95, 1, 0.95], Extrapolation.CLAMP);
+    const opacity = interpolate(scrollY.value, inputRange, [0.55, 1, 0.55], Extrapolation.CLAMP);
 
     return {
       transform: [{ scale }],
@@ -66,21 +70,23 @@ const SpotlightItem = ({
 
   const rImageStyle = useAnimatedStyle(() => {
     const inputRange = [(index - 1) * height, index * height, (index + 1) * height];
-    const translateY = interpolate(scrollY.value, inputRange, [-height * 0.14, 0, height * 0.14], Extrapolation.CLAMP);
+    const translateY = interpolate(scrollY.value, inputRange, [-height * 0.05, 0, height * 0.05], Extrapolation.CLAMP);
 
     return {
       transform: [{ translateY }],
     };
   });
 
+  const displayTitle = item.title || (item as any).name || 'Untitled';
+  const isTv = item.media_type === 'tv';
   const moviePayload = {
     id: item.id,
-    title: item.title,
-    year: releaseYear(item.release_date),
+    title: displayTitle,
+    year: releaseYear(item.release_date || (item as any).first_air_date),
     duration: 'N/A',
     rating: formatRating(item.vote_average),
-    genre: 'Movie',
-    mediaType: 'movie' as const,
+    genre: isTv ? 'TV Series' : 'Movie',
+    mediaType: (isTv ? 'tv' : 'movie') as 'tv' | 'movie',
     synopsis: item.overview,
     posterPath: item.poster_path,
     backdropPath: item.backdrop_path,
@@ -95,24 +101,25 @@ const SpotlightItem = ({
     triggerLight();
     navigation.navigate('WatchMovie', {
       movieId: item.id,
-      mediaType: 'movie',
+      mediaType: moviePayload.mediaType,
       movie: moviePayload,
     });
   };
 
   return (
     <View style={[styles.spotlightItem, { width, height }]}>
-      <Animated.View style={[StyleSheet.absoluteFill, rImageStyle]}>
+      <Animated.View style={[styles.posterParallaxWrap, { top: -height * 0.06, bottom: -height * 0.06 }, rImageStyle]}>
         <Image
-          source={{ uri: item.backdrop_path ? backdropUrl(item.backdrop_path) : posterUrl(item.poster_path) }}
+          source={{ uri: item.poster_path ? posterUrl(item.poster_path, 'w780') : backdropUrl(item.backdrop_path) }}
           style={styles.fullBackdrop}
         />
-        <LinearGradient
-          colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0.2)', 'rgba(0,0,0,0.88)', '#000000']}
-          locations={[0, 0.35, 0.72, 1]}
-          style={StyleSheet.absoluteFill}
-        />
       </Animated.View>
+      <LinearGradient
+        colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0.18)', 'rgba(0,0,0,0.88)', '#000000']}
+        locations={[0, 0.35, 0.72, 1]}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
 
       <Animated.View style={[styles.contentOverlay, { paddingBottom: bottomPadding }, rStyle]}>
         <View style={styles.topInfo}>
@@ -127,7 +134,9 @@ const SpotlightItem = ({
             </View>
             <View style={styles.yearBadge}>
               <Calendar color="rgba(255,255,255,0.75)" size={13} />
-              <ThemeText style={styles.yearBadgeText}>{releaseYear(item.release_date)}</ThemeText>
+              <ThemeText style={styles.yearBadgeText}>
+                {releaseYear(item.release_date || (item as any).first_air_date)}
+              </ThemeText>
             </View>
           </View>
 
@@ -137,7 +146,7 @@ const SpotlightItem = ({
             adjustsFontSizeToFit
             minimumFontScale={0.72}
           >
-            {item.title}
+            {displayTitle}
           </ThemeText>
           <ThemeText style={styles.movieOverviewSpotlight} numberOfLines={3}>
             {item.overview || 'Tap Watch Now to stream or explore full cast, IMDb & OMDb details.'}
@@ -188,11 +197,41 @@ const SpotlightItem = ({
 const NewReleasesScreen = () => {
   const navigation = useNavigation<any>();
   const { width, height } = useWindowDimensions();
-  const { data, loading, error, refetch } = useNowPlaying();
+  const [spotlightType, setSpotlightType] = useState<'movies' | 'tv' | 'anime'>('movies');
+  const nowPlaying = useNowPlaying();
+  const { tvTrending, animeTV } = useHomeData(spotlightType);
   const scrollY = useSharedValue(0);
   const insets = useSafeAreaInsets();
+  const listRef = useRef<any>(null);
+  const feedOpacity = useSharedValue(1);
+  const feedTranslateY = useSharedValue(0);
 
-  const items = data?.results?.slice(0, 15) ?? [];
+  const handleSpotlightChange = useCallback(
+    (next: 'movies' | 'tv' | 'anime') => {
+      if (next === spotlightType) return;
+      setSpotlightType(next);
+      scrollY.value = 0;
+
+      feedOpacity.value = 0.45;
+      feedTranslateY.value = 8;
+      feedOpacity.value = withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) });
+      feedTranslateY.value = withTiming(0, { duration: 190, easing: Easing.out(Easing.cubic) });
+    },
+    [spotlightType, scrollY, feedOpacity, feedTranslateY]
+  );
+
+  const feedAnimStyle = useAnimatedStyle(() => ({
+    flex: 1,
+    opacity: feedOpacity.value,
+    transform: [{ translateY: feedTranslateY.value }],
+  }));
+
+  const activeFeed = spotlightType === 'tv' ? tvTrending : spotlightType === 'anime' ? animeTV : nowPlaying;
+  const { data, loading, error, refetch } = activeFeed;
+
+  const items = (data?.results ?? [])
+    .filter((m) => Boolean(m.poster_path || m.backdrop_path))
+    .slice(0, 15);
   const canGoBack = navigation.canGoBack();
   const bottomPadding = insets.bottom + (canGoBack ? 36 : 118);
 
@@ -216,64 +255,62 @@ const NewReleasesScreen = () => {
 
   const keyExtractor = useCallback((item: TMDBMovie) => String(item.id), []);
 
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.centerContainer} edges={['top', 'bottom']}>
-        <StatusBar barStyle="light-content" />
-        <ActivityIndicator size="large" color={Colors.primary} />
-      </SafeAreaView>
-    );
-  }
-
-  if (error || items.length === 0) {
-    return (
-      <SafeAreaView style={styles.centerContainer} edges={['top', 'bottom']}>
-        <StatusBar barStyle="light-content" />
-        <ThemeText style={styles.errorText}>
-          {error || 'Unable to load Spotlight releases.'}
-        </ThemeText>
-        <TouchableOpacity style={styles.retryBtn} onPress={refetch} activeOpacity={0.85}>
-          <RefreshCcw color="#FFF" size={18} />
-          <ThemeText style={styles.retryText}>Retry</ThemeText>
-        </TouchableOpacity>
-      </SafeAreaView>
-    );
-  }
-
   return (
-    <SafeAreaView style={styles.container} edges={['bottom']}>
+    <View style={styles.container}>
       <StatusBar barStyle="light-content" />
 
       <View style={[styles.absoluteHeader, { top: insets.top + 12 }]}>
         <View style={styles.headerLeft}>
           <ThemeText style={styles.screenHeaderTitle}>Spotlight</ThemeText>
         </View>
-        <BlurView intensity={40} tint="dark" style={styles.liveIndicator}>
-          <View style={styles.liveDot} />
-          <ThemeText style={styles.liveText}>TRENDING</ThemeText>
-        </BlurView>
+        <GlidingTabBar
+          compact
+          variant="liquidGlass"
+          tabs={[
+            { id: 'movies', label: 'Movies' },
+            { id: 'tv', label: 'TV' },
+            { id: 'anime', label: 'Anime' },
+          ]}
+          activeId={spotlightType}
+          onChange={handleSpotlightChange}
+        />
       </View>
 
-      <Animated.FlatList
-        data={items}
-        renderItem={renderItem}
-        keyExtractor={keyExtractor}
-        scrollEnabled={true}
-        nestedScrollEnabled={true}
-        showsVerticalScrollIndicator={true}
-        indicatorStyle="white"
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        decelerationRate="fast"
-        snapToInterval={height}
-        snapToAlignment="start"
-        getItemLayout={(_, index) => ({
-          length: height,
-          offset: height * index,
-          index,
-        })}
-      />
-    </SafeAreaView>
+      {loading ? (
+        <View style={styles.centerContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      ) : error || items.length === 0 ? (
+        <ErrorState
+          message={error || 'Unable to load Spotlight releases right now.'}
+          onRetry={refetch}
+        />
+      ) : (
+        <Animated.View style={feedAnimStyle}>
+          <Animated.FlatList
+            ref={listRef}
+            key={spotlightType}
+            data={items}
+            renderItem={renderItem}
+            keyExtractor={keyExtractor}
+            scrollEnabled={true}
+            nestedScrollEnabled={true}
+            showsVerticalScrollIndicator={false}
+            onScroll={onScroll}
+            scrollEventThrottle={16}
+            decelerationRate={Platform.OS === 'ios' ? 0.92 : 0.85}
+            disableIntervalMomentum={true}
+            snapToInterval={height}
+            snapToAlignment="start"
+            getItemLayout={(_, index) => ({
+              length: height,
+              offset: height * index,
+              index,
+            })}
+          />
+        </Animated.View>
+      )}
+    </View>
   );
 };
 
@@ -291,6 +328,11 @@ const styles = StyleSheet.create({
   spotlightItem: {
     justifyContent: 'flex-end',
     overflow: 'hidden',
+  },
+  posterParallaxWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
   },
   fullBackdrop: {
     width: '100%',

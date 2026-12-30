@@ -17,6 +17,7 @@ export interface TMDBMovie {
   adult: boolean;
   original_language?: string;
   character?: string;
+  media_type?: 'movie' | 'tv';
 }
 
 export interface TMDBMovieDetail extends TMDBMovie {

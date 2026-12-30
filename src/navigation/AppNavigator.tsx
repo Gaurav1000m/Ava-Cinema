@@ -11,6 +11,7 @@ import TrailerScreen from '../screens/TrailerScreen';
 import WatchMovieScreen from '../screens/WatchMovieScreen';
 import MostPopularScreen from '../screens/MostPopularScreen';
 import NotificationScreen from '../screens/NotificationScreen';
+import DnsGuideScreen from '../screens/DnsGuideScreen';
 
 import { RootStackParamList } from '../types/navigation';
 
@@ -38,6 +39,7 @@ const AppNavigator = () => {
       <Stack.Screen name="Spotlight" component={NewReleasesScreen} />
       <Stack.Screen name="MostPopular" component={MostPopularScreen} />
       <Stack.Screen name="Notifications" component={NotificationScreen} />
+      <Stack.Screen name="DnsGuide" component={DnsGuideScreen} />
     </Stack.Navigator>
   );
 };

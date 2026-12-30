@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   TMDBMovie,
   TMDBMovieDetail,
@@ -41,9 +42,12 @@ const validateResponse = (data: any) => {
   }
 };
 
-// ─── Caching ─────────────────────────────────────────────────────────────────
+// ─── Caching (L1 Memory + L2 AsyncStorage SWR + In-Flight Dedup) ─────────────
 const cache = new Map<string, { data: any; expiry: number }>();
-const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
+const inflight = new Map<string, Promise<any>>();
+const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes L1
+const PERSISTENT_TTL = 30 * 60 * 1000; // 30 minutes L2
+const STORAGE_PREFIX = 'ava_tmdb_v1_';
 
 export const getTmdbCacheStats = () => {
   let bytes = 0;
@@ -55,6 +59,35 @@ export const getTmdbCacheStats = () => {
 
 export const clearTmdbCache = () => {
   cache.clear();
+  inflight.clear();
+};
+
+const fetchNetworkJson = async <T>(url: string): Promise<T> => {
+  const urls = [url, url.replace('https://api.tmdb.org/3', 'https://api.themoviedb.org/3')];
+  let lastError: any = null;
+
+  for (const targetUrl of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(targetUrl, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!response.ok) {
+        lastError = new Error(`TMDB API error: ${response.status} ${response.statusText}`);
+        continue;
+      }
+      const data = await response.json();
+      validateResponse(data);
+      return data as T;
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('TMDB API request failed');
 };
 
 const get = async <T>(path: string, params: Record<string, string | number> = {}): Promise<T> => {
@@ -67,29 +100,55 @@ const get = async <T>(path: string, params: Record<string, string | number> = {}
   const url = buildUrl(path, params);
   const now = Date.now();
 
-  // Check cache
-  const cached = cache.get(url);
-  if (cached && now < cached.expiry) {
-    return cached.data as T;
+  // 1. L1 Memory Cache (instant)
+  const memCached = cache.get(url);
+  if (memCached && now < memCached.expiry) {
+    return memCached.data as T;
   }
 
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json' },
-  });
-  
-  if (!response.ok) {
-    throw new Error(`TMDB API error: ${response.status} ${response.statusText} — ${url}`);
+  // 2. In-flight deduplication
+  const existingFlight = inflight.get(url);
+  if (existingFlight) {
+    return existingFlight as Promise<T>;
   }
-  
-  const data = await response.json();
-  
-  // Validation
-  validateResponse(data);
-  
-  // Save to cache
-  cache.set(url, { data, expiry: now + CACHE_DURATION });
-  
-  return data as T;
+
+  const storageKey = `${STORAGE_PREFIX}${url}`;
+
+  const runFetch = (async () => {
+    // 3. L2 Persistent Cache (Stale-While-Revalidate)
+    try {
+      const raw = await AsyncStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.data && parsed?.ts) {
+          cache.set(url, { data: parsed.data, expiry: now + CACHE_DURATION });
+          if (now - parsed.ts >= PERSISTENT_TTL) {
+            // Refresh silently in background
+            fetchNetworkJson<T>(url)
+              .then((fresh) => {
+                cache.set(url, { data: fresh, expiry: Date.now() + CACHE_DURATION });
+                AsyncStorage.setItem(storageKey, JSON.stringify({ ts: Date.now(), data: fresh })).catch(() => {});
+              })
+              .catch(() => {});
+          }
+          return parsed.data as T;
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+
+    // 4. Network fetch with fallback & timeout
+    const data = await fetchNetworkJson<T>(url);
+    cache.set(url, { data, expiry: Date.now() + CACHE_DURATION });
+    AsyncStorage.setItem(storageKey, JSON.stringify({ ts: Date.now(), data })).catch(() => {});
+    return data;
+  })().finally(() => {
+    inflight.delete(url);
+  });
+
+  inflight.set(url, runFetch);
+  return runFetch;
 };
 
 export const posterUrl = (path: string | null | undefined, size: 'w500' | 'w780' | 'w1280' | 'original' = 'w500'): string => {
@@ -181,6 +240,9 @@ export const fetchTvDetail = async (id: number, language = 'en-US'): Promise<any
 export const fetchTvExternalIds = (id: number): Promise<{ id: number; imdb_id?: string | null }> =>
   get(`/tv/${id}/external_ids`);
 
+export const fetchTvSeason = (id: number, seasonNumber = 1, language = 'en-US'): Promise<any> =>
+  get(`/tv/${id}/season/${seasonNumber}`, { language });
+
 export const fetchTvCredits = (id: number, language = 'en-US'): Promise<TMDBCredits> =>
   get(`/tv/${id}/credits`, { language });
 
@@ -188,7 +250,7 @@ export const fetchTvVideos = (id: number, language = 'en-US'): Promise<{ id: num
   get(`/tv/${id}/videos`, { language });
 
 export const fetchTvImages = (id: number): Promise<{ backdrops: TMDBImageItem[]; posters: TMDBImageItem[]; logos?: TMDBImageItem[] }> =>
-  get(`/tv/${id}/images`, { include_image_language: 'en,null' });
+  get(`/tv/${id}/images`, { include_image_language: 'en,hi,ja,ko,null', language: '' });
 
 export const fetchTvSimilar = async (id: number, page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> => {
   const data: any = await get(`/tv/${id}/similar`, { page, language });
@@ -215,11 +277,112 @@ export const fetchVideos = (id: number, language = 'en-US'): Promise<{ id: numbe
 export const fetchSimilar = (id: number, page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> =>
   get(`/movie/${id}/similar`, { page, language });
 
+export const fetchRecommendations = async (
+  id: number,
+  type: 'movie' | 'tv' = 'movie',
+  page = 1,
+  language = 'en-US'
+): Promise<TMDBPagedResponse<TMDBMovie>> => {
+  const data: any = await get(`/${type}/${id}/recommendations`, { page, language });
+  return {
+    ...data,
+    results: (data?.results || []).map((item: any) =>
+      type === 'tv' ? normalizeTvItem(item) : { ...item, media_type: 'movie' }
+    ),
+  };
+};
+
 export const fetchByGenre = (genreId: number, page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> =>
   get('/discover/movie', { with_genres: genreId, sort_by: 'popularity.desc', page, language });
 
 export const fetchBollywood = (page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> =>
   get('/discover/movie', { with_original_language: 'hi', sort_by: 'popularity.desc', page, language });
+
+const normalizeTvItem = (item: any): TMDBMovie => ({
+  ...item,
+  title: item.title || item.name || 'Untitled',
+  release_date: item.release_date || item.first_air_date || '',
+  media_type: 'tv',
+});
+
+export const fetchTrendingTV = async (page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> => {
+  const data: any = await get('/trending/tv/week', { page, language });
+  return {
+    ...data,
+    results: (data?.results || []).map(normalizeTvItem),
+  };
+};
+
+export const fetchPopularTV = async (page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> => {
+  const data: any = await get('/tv/popular', { page, language });
+  return {
+    ...data,
+    results: (data?.results || []).map(normalizeTvItem),
+  };
+};
+
+export const fetchIndianTV = async (page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> => {
+  const data: any = await get('/discover/tv', {
+    with_origin_country: 'IN',
+    sort_by: 'popularity.desc',
+    page,
+    language,
+  });
+  return {
+    ...data,
+    results: (data?.results || []).map(normalizeTvItem),
+  };
+};
+
+export const fetchAnimeTV = async (page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> => {
+  const data: any = await get('/discover/tv', {
+    with_genres: 16,
+    with_original_language: 'ja',
+    sort_by: 'popularity.desc',
+    page,
+    language,
+  });
+  return {
+    ...data,
+    results: (data?.results || []).map(normalizeTvItem),
+  };
+};
+
+export const fetchAnimeMovies = (page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> =>
+  get('/discover/movie', {
+    with_genres: 16,
+    with_original_language: 'ja',
+    sort_by: 'popularity.desc',
+    page,
+    language,
+  });
+
+export const fetchTVByGenre = async (genreId: number, page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> => {
+  const data: any = await get('/discover/tv', {
+    with_genres: genreId,
+    sort_by: 'popularity.desc',
+    page,
+    language,
+  });
+  return {
+    ...data,
+    results: (data?.results || []).map(normalizeTvItem),
+  };
+};
+
+export const fetchAnimeByGenre = async (genreId: number, page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> => {
+  const data: any = await get('/discover/tv', {
+    with_genres: `16,${genreId}`,
+    with_original_language: 'ja',
+    sort_by: 'popularity.desc',
+    page,
+    language,
+  });
+  return {
+    ...data,
+    results: (data?.results || []).map(normalizeTvItem),
+  };
+};
 
 export const searchMovies = (query: string, page = 1, language = 'en-US'): Promise<TMDBPagedResponse<TMDBMovie>> =>
   get('/search/movie', { query, page, language });
@@ -243,15 +406,22 @@ export interface TMDBImageItem {
 }
 
 export const fetchImages = (id: number): Promise<{ backdrops: TMDBImageItem[]; posters: TMDBImageItem[]; logos?: TMDBImageItem[] }> =>
-  get(`/movie/${id}/images`, { include_image_language: 'en,null' });
+  get(`/movie/${id}/images`, { include_image_language: 'en,hi,ja,ko,null', language: '' });
 
 export const pickMovieLogoUrl = (images?: { logos?: TMDBImageItem[] } | null): string | null => {
   const logos = images?.logos;
   if (!logos || logos.length === 0) return null;
+  // React Native <Image> cannot render .svg; prefer PNG/WebP/JPG raster logos
+  const rasterLogos = logos.filter(
+    (l) => l?.file_path && !l.file_path.toLowerCase().endsWith('.svg')
+  );
+  if (rasterLogos.length === 0) return null;
   const preferred =
-    logos.find((l) => l.iso_639_1 === 'en') ||
-    logos.find((l) => l.iso_639_1 === null) ||
-    logos[0];
+    rasterLogos.find((l) => l.iso_639_1 === 'en') ||
+    rasterLogos.find((l) => l.iso_639_1 === null) ||
+    rasterLogos.find((l) => l.iso_639_1 === 'hi') ||
+    rasterLogos.find((l) => l.iso_639_1 === 'ja') ||
+    rasterLogos[0];
   return preferred?.file_path ? `https://image.tmdb.org/t/p/w500${preferred.file_path}` : null;
 };
 

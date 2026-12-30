@@ -1,23 +1,34 @@
-import React, { useState, useCallback } from 'react';
-import { View, StyleSheet, Image, ScrollView, TouchableOpacity, FlatList, ActivityIndicator, Dimensions, Platform, RefreshControl } from 'react-native';
+import React, { useState, useCallback, useRef } from 'react';
+import {
+  View,
+  StyleSheet,
+  Image,
+  ScrollView,
+  TouchableOpacity,
+  FlatList,
+  ActivityIndicator,
+  Dimensions,
+  Platform,
+  RefreshControl,
+} from 'react-native';
 import { triggerLight, triggerSelection } from '../utils/haptics';
 import ThemeText from '../components/ThemeText';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Search, Bell, X, Grid } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Search, Film, Tv, Flame } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
 import { useHomeData } from '../hooks/useTMDB';
-import { posterUrl, releaseYear, formatRating, backdropUrl } from '../services/tmdb';
+import { posterUrl, releaseYear, formatRating } from '../services/tmdb';
+import { getAnimeHomeBundle } from '../services/anime';
 import { hdplayItemToNavMovie, HDPlay4uItem } from '../services/hdplay4u';
 import { TMDBMovie } from '../types/tmdb';
 import { MovieCardSkeleton } from '../components/Skeleton';
 import { useAuth } from '../context/AuthContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import HeroSlider from '../components/HeroSlider';
-import Svg, { Text as SvgText } from 'react-native-svg';
-import Animated, { useSharedValue, useAnimatedStyle, withSpring, withTiming } from 'react-native-reanimated';
-import { BlurView } from 'expo-blur';
-import { TextInput } from 'react-native';
+import { GlidingTabBar } from '../components/MotionUI';
+import Svg, { Text as SvgText, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
+import Animated, { useSharedValue, useAnimatedStyle, withSpring, withTiming, Easing, FadeIn, FadeOut } from 'react-native-reanimated';
 import { useLanguage } from '../context/LanguageContext';
 
 const { width, height } = Dimensions.get('window');
@@ -26,16 +37,37 @@ const { width, height } = Dimensions.get('window');
 const AnimatedImage = Animated.createAnimatedComponent(Image);
 
 const RankNumber = ({ number }: { number: number }) => (
-  <View style={styles.rankContainer}>
-    <Svg height="120" width="100">
+  <View style={styles.rankContainer} pointerEvents="none">
+    <Svg height="126" width={number >= 10 ? '132' : '96'}>
+      <Defs>
+        <SvgLinearGradient id={`rankGrad-${number}`} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="1" />
+          <Stop offset="55%" stopColor="#7CC4FF" stopOpacity="0.95" />
+          <Stop offset="100%" stopColor="#1D4ED8" stopOpacity="0.9" />
+        </SvgLinearGradient>
+      </Defs>
+      {/* Outer gradient stroke behind */}
       <SvgText
-        fill="black"
-        stroke="white"
-        strokeWidth="2"
-        fontSize="110"
-        fontWeight="bold"
-        x="0"
-        y="100"
+        fill="none"
+        stroke={`url(#rankGrad-${number})`}
+        strokeWidth="5.5"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        fontSize="106"
+        fontWeight="900"
+        x="4"
+        y="102"
+      >
+        {number}
+      </SvgText>
+      {/* Solid dark fill on top masks any inner glyph stroke intersections */}
+      <SvgText
+        fill="#05070C"
+        stroke="none"
+        fontSize="106"
+        fontWeight="900"
+        x="4"
+        y="102"
       >
         {number}
       </SvgText>
@@ -145,7 +177,6 @@ const HDPlayRow = ({
       <View style={{ marginBottom: 24 }}>
         <View style={styles.sectionHeader}>
           <View style={styles.sectionTitleContainer}>
-            <View style={styles.redBar} />
             <ThemeText style={styles.sectionTitle}>{title}</ThemeText>
           </View>
         </View>
@@ -159,10 +190,9 @@ const HDPlayRow = ({
   if (!items || items.length === 0) return null;
 
   return (
-    <View style={{ marginBottom: 24 }}>
+    <Animated.View entering={FadeIn.duration(260)} style={{ marginBottom: 24 }}>
       <View style={styles.sectionHeader}>
         <View style={styles.sectionTitleContainer}>
-          <View style={styles.redBar} />
           <ThemeText style={styles.sectionTitle}>{title}</ThemeText>
         </View>
         <TouchableOpacity style={styles.seeAllBtn} onPress={onSeeAll}>
@@ -177,42 +207,40 @@ const HDPlayRow = ({
         contentContainerStyle={styles.horizontalList}
         renderItem={({ item }) => <HDPlayCard item={item} onSelect={onSelect} />}
       />
-    </View>
+    </Animated.View>
   );
 };
 
-const MovieRow = ({ title, data, loading, onSelect, genreId }: any) => {
+const MovieRow = ({ title, data, loading, onSelect, genreId, sectionMediaType }: any) => {
   const navigation = useNavigation<any>();
   const { t } = useLanguage();
   const movies = data?.results?.slice(0, 10) ?? [];
   
   const handleSeeAll = () => {
-    navigation.navigate('MostPopular', { genre: title, genreId });
+    navigation.navigate('MostPopular', { genre: title, genreId, sectionMediaType });
   };
 
   if (loading) {
     return (
-      <View style={{ marginBottom: 24 }}>
+      <Animated.View exiting={FadeOut.duration(180)} style={{ marginBottom: 24 }}>
         <View style={styles.sectionHeader}>
           <View style={styles.sectionTitleContainer}>
-            <View style={styles.redBar} />
             <ThemeText style={styles.sectionTitle}>{title}</ThemeText>
           </View>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalList}>
           {[1, 2, 3].map(i => <MovieCardSkeleton key={i} />)}
         </ScrollView>
-      </View>
+      </Animated.View>
     );
   }
 
   if (movies.length === 0) return null;
 
   return (
-    <View style={{ marginBottom: 24 }}>
+    <Animated.View entering={FadeIn.duration(260)} style={{ marginBottom: 24 }}>
       <View style={styles.sectionHeader}>
         <View style={styles.sectionTitleContainer}>
-          <View style={styles.redBar} />
           <ThemeText style={styles.sectionTitle}>{title}</ThemeText>
         </View>
         <TouchableOpacity style={styles.seeAllBtn} onPress={handleSeeAll}>
@@ -227,20 +255,85 @@ const MovieRow = ({ title, data, loading, onSelect, genreId }: any) => {
         contentContainerStyle={styles.horizontalList}
         renderItem={({ item }) => <MovieCard item={item} onSelect={onSelect} />}
       />
-    </View>
+    </Animated.View>
   );
 };
 
 const HomeScreen = () => {
   const navigation = useNavigation<any>();
   const { user } = useAuth();
+  const [activeSection, setActiveSection] = useState<'movies' | 'tv' | 'anime'>('movies');
   const {
     trending, popular, topRated, upcoming, bollywood, action, comedy, drama, horror,
-    hdplayLatest, hdplayMovies, hdplayFilters, refresh
-  } = useHomeData();
+    hdplayLatest, hdplayMovies, hdplayFilters,
+    tvTrending, tvPopular, tvIndian, tvAction, tvSciFi, tvDrama, tvComedy, tvCrime, tvMystery, tvFamily, tvDocumentary,
+    animeTV, animeMovies, animeAction, animeFantasy, animeComedy,
+    refresh
+  } = useHomeData(activeSection);
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const [refreshing, setRefreshing] = useState(false);
+  const [extraAnimeLoading, setExtraAnimeLoading] = useState(false);
+  const [extraAnimeFeeds, setExtraAnimeFeeds] = useState<{
+    trendingAniList: any;
+    topMal: any;
+    romance: any;
+    mystery: any;
+    supernatural: any;
+  }>({
+    trendingAniList: null,
+    topMal: null,
+    romance: null,
+    mystery: null,
+    supernatural: null,
+  });
+
+  React.useEffect(() => {
+    if (activeSection !== 'anime' || extraAnimeFeeds.trendingAniList) return;
+    let active = true;
+    setExtraAnimeLoading(true);
+    getAnimeHomeBundle()
+      .then((bundle) => {
+        if (!active) return;
+        setExtraAnimeFeeds(bundle);
+      })
+      .finally(() => {
+        if (active) setExtraAnimeLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSection, extraAnimeFeeds.trendingAniList]);
+  const pullStretch = useSharedValue(1);
+  const sectionOpacity = useSharedValue(1);
+  const sectionTranslateY = useSharedValue(0);
+  const sectionScale = useSharedValue(1);
+
+  const handleSectionChange = useCallback(
+    (next: 'movies' | 'tv' | 'anime') => {
+      if (next === activeSection) return;
+      setActiveSection(next);
+      sectionOpacity.value = 0.45;
+      sectionTranslateY.value = 8;
+      sectionScale.value = 0.992;
+      sectionOpacity.value = withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) });
+      sectionTranslateY.value = withTiming(0, { duration: 190, easing: Easing.out(Easing.cubic) });
+      sectionScale.value = withTiming(1, { duration: 190, easing: Easing.out(Easing.cubic) });
+    },
+    [activeSection, sectionOpacity, sectionTranslateY, sectionScale]
+  );
+
+  const sectionAnimStyle = useAnimatedStyle(() => ({
+    opacity: sectionOpacity.value,
+    transform: [
+      { translateY: sectionTranslateY.value },
+      { scale: sectionScale.value },
+    ],
+  }));
+
+  const elasticHeroStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pullStretch.value }],
+  }));
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -250,13 +343,55 @@ const HomeScreen = () => {
   }, [refresh]);
 
   const carouselMovies = trending.data?.results?.filter(m => m.poster_path || m.backdrop_path).slice(0, 20) ?? [];
+  const carouselTVRaw = [
+    ...(tvIndian.data?.results ?? []),
+    ...(tvTrending.data?.results ?? []),
+  ].filter((m) => m.poster_path || m.backdrop_path);
+  const seenTvIds = new Set<string>();
+  const carouselTV = carouselTVRaw
+    .filter((item) => {
+      const key = String(item.id);
+      if (seenTvIds.has(key)) return false;
+      seenTvIds.add(key);
+      return true;
+    })
+    .slice(0, 20);
+  const carouselAnimeRaw = [
+    ...(extraAnimeFeeds.trendingAniList?.results ?? []),
+    ...(extraAnimeFeeds.topMal?.results ?? []),
+    ...(animeTV.data?.results ?? []),
+  ].filter((m) => m.poster_path || m.backdrop_path);
+  const seenAnimeTitles = new Set<string>();
+  const carouselAnime = carouselAnimeRaw
+    .filter((item) => {
+      const key = String(item.title || '').toLowerCase().trim();
+      if (!key || seenAnimeTitles.has(key)) return false;
+      seenAnimeTitles.add(key);
+      return true;
+    })
+    .slice(0, 20);
+  const activeCarouselData =
+    activeSection === 'tv' ? carouselTV : activeSection === 'anime' ? carouselAnime : carouselMovies;
+  const activeCarouselLoading =
+    activeSection === 'tv'
+      ? tvTrending.loading
+      : activeSection === 'anime'
+      ? animeTV.loading && carouselAnime.length === 0
+      : trending.loading;
   const trendingMovies = trending.data?.results?.slice(0, 10) ?? [];
 
   const handleIndexChange = useCallback((index: number) => {
     // Backdrop logic removed as requested
   }, []);
 
-  const navigateToDetail = (movie: TMDBMovie) => {
+  const navigateToDetail = (movie: any) => {
+    const isAniList = Boolean(movie.isAniListOnly || movie.media_type === 'anime');
+    const isTv = movie.media_type === 'tv';
+    const isAnimeMovieItem = Boolean(
+      movie.format === 'MOVIE' ||
+        (!isAniList && !isTv && Array.isArray(movie.genre_ids) && movie.genre_ids.includes(16))
+    );
+    const isAnimeAny = isAniList || isAnimeMovieItem;
     navigation.navigate('MovieDetail', {
       movie: {
         id: movie.id,
@@ -264,8 +399,14 @@ const HomeScreen = () => {
         year: releaseYear(movie.release_date),
         duration: 'N/A',
         rating: formatRating(movie.vote_average),
-        genre: 'Movie',
-        mediaType: 'movie',
+        genre: isAnimeMovieItem ? 'Anime Movie' : isAnimeAny ? 'Anime' : isTv ? 'TV Series' : 'Movie',
+        mediaType: isAnimeAny ? 'anime' : isTv ? 'tv' : 'movie',
+        isAnimeMovie: isAnimeMovieItem,
+        isAniListOnly: Boolean(movie.isAniListOnly),
+        anilistId: movie.anilistId || null,
+        malId: movie.malId || null,
+        episodes: movie.episodes || null,
+        format: movie.format || null,
         synopsis: movie.overview,
         posterPath: movie.poster_path,
         backdropPath: movie.backdrop_path,
@@ -297,32 +438,21 @@ const HomeScreen = () => {
         />
       </View>
 
-      <BlurView intensity={Platform.OS === 'ios' ? 70 : 90} tint="dark" style={[styles.stickyHeader, { paddingTop: insets.top + 8 }]}>
-        <View style={styles.headerContent}>
-          <TouchableOpacity 
-            style={styles.profileContainer}
-            onPress={() => navigation.navigate('MainTabs', { screen: 'Profile' })}
-          >
-            <Image 
-              source={user?.photoURL ? { uri: user.photoURL } : { uri: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&q=80' }} 
-              style={styles.avatar} 
-            />
-            <View key={user?.updatedAt || 'static'}>
-              <ThemeText style={styles.greeting}>{t('hi')} {user?.displayName || 'Ava Guest'}</ThemeText>
-              <ThemeText style={styles.subGreeting}>{t('enjoyYourMovie')}</ThemeText>
-            </View>
-          </TouchableOpacity>
-          <View style={styles.headerIcons}>
-            <TouchableOpacity style={styles.iconButton} onPress={() => navigation.navigate('Search')}>
-              <Search color="#FFF" size={24} strokeWidth={2} />
-            </TouchableOpacity>
-          </View>
-        </View>
-      </BlurView>
-
       <ScrollView 
         showsVerticalScrollIndicator={false} 
         contentContainerStyle={{ paddingBottom: 100 }}
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const y = e.nativeEvent.contentOffset.y;
+          if (y < 0) {
+            pullStretch.value = Math.min(1.06, 1 + Math.abs(y) / 600);
+          } else if (pullStretch.value !== 1) {
+            pullStretch.value = withSpring(1, { damping: 14, stiffness: 180 });
+          }
+        }}
+        onScrollEndDrag={() => {
+          pullStretch.value = withSpring(1, { damping: 14, stiffness: 180 });
+        }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -332,22 +462,66 @@ const HomeScreen = () => {
           />
         }
       >
-        <View style={{ height: insets.top + 70 }} /> 
-        
-        <View style={styles.carouselContainer}>
-          {trending.loading ? (
+        {/* In-Page Home Header (scrolls naturally inside Home page) */}
+        <View style={[styles.fixedHeaderBar, { paddingTop: insets.top + 8 }]}>
+          <View style={styles.headerContent}>
+            <Image
+              source={require('../../assets/logo.png')}
+              style={styles.headerLogo}
+              resizeMode="contain"
+            />
+
+            <View style={styles.headerIcons}>
+              <TouchableOpacity
+                style={styles.iconButton}
+                activeOpacity={0.75}
+                onPress={() => navigation.navigate('Search')}
+              >
+                <Search color="#FFF" size={20} strokeWidth={2.1} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.headerAvatarBtn}
+                activeOpacity={0.78}
+                onPress={() => navigation.navigate('MainTabs', { screen: 'Profile' })}
+              >
+                <Image
+                  source={user?.photoURL ? { uri: user.photoURL } : { uri: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&q=80' }}
+                  style={styles.headerAvatarImg}
+                />
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+
+        {/* Simple Section Divider Slider (Movies / TV Shows / Anime) */}
+        <View style={styles.sectionPillsWrap}>
+          <GlidingTabBar
+            tabs={[
+              { id: 'movies', label: 'Movies', Icon: Film },
+              { id: 'tv', label: 'TV Shows', Icon: Tv },
+              { id: 'anime', label: 'Anime', Icon: Flame },
+            ]}
+            activeId={activeSection}
+            onChange={handleSectionChange}
+          />
+        </View>
+
+        <Animated.View style={sectionAnimStyle}>
+        <Animated.View style={[styles.carouselContainer, elasticHeroStyle]}>
+          {activeCarouselLoading ? (
             <ActivityIndicator color={Colors.primary} style={{ marginTop: 50 }} />
           ) : (
             <HeroSlider 
-              data={carouselMovies} 
+              key={activeSection}
+              data={activeCarouselData} 
               onSelect={navigateToDetail} 
               onIndexChange={handleIndexChange}
             />
           )}
-        </View>
+        </Animated.View>
 
-        {/* Industry & Language Quick Filter Pills */}
-        {(industries.length > 0 || languages.length > 0) && (
+        {/* Industry & Language Quick Filter Pills (Movies) */}
+        {activeSection === 'movies' && (industries.length > 0 || languages.length > 0) && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -396,71 +570,121 @@ const HomeScreen = () => {
           </ScrollView>
         )}
 
-        {/* Latest Streamable Movies */}
-        <HDPlayRow
-          title="Now Streaming"
-          items={hdLatestItems}
-          loading={hdplayLatest.loading}
-          onSelect={navigateToHDPlayDetail}
-          onSeeAll={() => navigation.navigate('MostPopular', { genre: 'Latest Movies', hdplay4uCategory: 'latest' })}
-        />
+        {activeSection === 'movies' && (
+          <>
+            {/* Latest Streamable Movies */}
+            <HDPlayRow
+              title="Now Streaming"
+              items={hdLatestItems}
+              loading={hdplayLatest.loading}
+              onSelect={navigateToHDPlayDetail}
+              onSeeAll={() => navigation.navigate('MostPopular', { genre: 'Latest Movies', hdplay4uCategory: 'latest' })}
+            />
 
-        {/* Featured Movies */}
-        <HDPlayRow
-          title="Featured Movies"
-          items={hdMovieItems}
-          loading={hdplayMovies.loading}
-          onSelect={navigateToHDPlayDetail}
-          onSeeAll={() => navigation.navigate('MostPopular', { genre: 'All Movies', hdplay4uCategory: 'movies' })}
-        />
+            {/* Featured Movies */}
+            <HDPlayRow
+              title="Featured Movies"
+              items={hdMovieItems}
+              loading={hdplayMovies.loading}
+              onSelect={navigateToHDPlayDetail}
+              onSeeAll={() => navigation.navigate('MostPopular', { genre: 'All Movies', hdplay4uCategory: 'movies' })}
+            />
 
-        <View style={styles.sectionHeader}>
-          <ThemeText style={styles.sectionTitle}>{t('trending')}</ThemeText>
-          <TouchableOpacity style={styles.seeAllBtn} onPress={() => navigation.navigate('MostPopular', { genre: 'Trending' })}>
-            <ThemeText style={styles.seeAll}>{t('seeAll')} {'>'}</ThemeText>
-          </TouchableOpacity>
-        </View>
-
-        {trending.loading ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalList}>
-            {[1, 2, 3].map(i => <MovieCardSkeleton key={i} />)}
-          </ScrollView>
-        ) : (
-          <FlatList
-            data={trendingMovies}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyExtractor={(item) => String(item.id)}
-            contentContainerStyle={styles.horizontalList}
-            renderItem={({ item, index }) => (
-              <TouchableOpacity style={styles.trendingCard} onPress={() => navigateToDetail(item)} activeOpacity={0.9}>
-                <View style={styles.imageWrapper}>
-                  <Image source={{ uri: posterUrl(item.poster_path || item.backdrop_path) }} style={styles.trendingImage} />
-                  <LinearGradient
-                    colors={['transparent', 'rgba(0,0,0,0.6)']}
-                    style={styles.trendingGradient}
-                  />
-                </View>
-                <RankNumber number={index + 1} />
-                <View style={styles.trendingInfoRow}>
-                  <ThemeText style={styles.trendingTitle} numberOfLines={1}>{item.title}</ThemeText>
-                  <View style={styles.trendingRatingContainer}>
-                     <ThemeText style={styles.trendingRating}>⭐ {formatRating(item.vote_average)}</ThemeText>
-                  </View>
-                </View>
-                <ThemeText style={styles.trendingDate}>{releaseYear(item.release_date)}</ThemeText>
+            <View style={styles.sectionHeader}>
+              <ThemeText style={styles.sectionTitle}>{t('trending')}</ThemeText>
+              <TouchableOpacity style={styles.seeAllBtn} onPress={() => navigation.navigate('MostPopular', { genre: 'Trending' })}>
+                <ThemeText style={styles.seeAll}>{t('seeAll')} {'>'}</ThemeText>
               </TouchableOpacity>
+            </View>
+
+            {trending.loading ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalList}>
+                {[1, 2, 3].map(i => <MovieCardSkeleton key={i} />)}
+              </ScrollView>
+            ) : (
+              <FlatList
+                data={trendingMovies}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyExtractor={(item) => String(item.id)}
+                contentContainerStyle={styles.horizontalList}
+                renderItem={({ item, index }) => (
+                  <TouchableOpacity style={styles.trendingCard} onPress={() => navigateToDetail(item)} activeOpacity={0.9}>
+                    <View style={styles.imageWrapper}>
+                      <Image source={{ uri: posterUrl(item.poster_path || item.backdrop_path) }} style={styles.trendingImage} />
+                      <LinearGradient
+                        colors={['transparent', 'rgba(0,0,0,0.6)']}
+                        style={styles.trendingGradient}
+                      />
+                    </View>
+                    <RankNumber number={index + 1} />
+                    <View style={styles.trendingInfoRow}>
+                      <ThemeText style={styles.trendingTitle} numberOfLines={1}>{item.title}</ThemeText>
+                      <View style={styles.trendingRatingContainer}>
+                         <ThemeText style={styles.trendingRating}>⭐ {formatRating(item.vote_average)}</ThemeText>
+                      </View>
+                    </View>
+                    <ThemeText style={styles.trendingDate}>{releaseYear(item.release_date)}</ThemeText>
+                  </TouchableOpacity>
+                )}
+              />
             )}
-          />
+
+            <MovieRow title={t('popularMovies')} data={popular.data} loading={popular.loading} onSelect={navigateToDetail} />
+            <MovieRow title={t('topRated')} data={topRated.data} loading={topRated.loading} onSelect={navigateToDetail} />
+            <MovieRow title={t('bollywood')} data={bollywood.data} loading={bollywood.loading} onSelect={navigateToDetail} />
+            <MovieRow title={t('action')} data={action.data} loading={action.loading} onSelect={navigateToDetail} genreId={28} />
+            <MovieRow title={t('comedy')} data={comedy.data} loading={comedy.loading} onSelect={navigateToDetail} genreId={35} />
+            <MovieRow title={t('drama')} data={drama.data} loading={drama.loading} onSelect={navigateToDetail} genreId={18} />
+            <MovieRow title={t('horror')} data={horror.data} loading={horror.loading} onSelect={navigateToDetail} genreId={27} />
+          </>
         )}
 
-        <MovieRow title={t('popularMovies')} data={popular.data} loading={popular.loading} onSelect={navigateToDetail} />
-        <MovieRow title={t('topRated')} data={topRated.data} loading={topRated.loading} onSelect={navigateToDetail} />
-        <MovieRow title={t('bollywood')} data={bollywood.data} loading={bollywood.loading} onSelect={navigateToDetail} />
-        <MovieRow title={t('action')} data={action.data} loading={action.loading} onSelect={navigateToDetail} genreId={28} />
-        <MovieRow title={t('comedy')} data={comedy.data} loading={comedy.loading} onSelect={navigateToDetail} genreId={35} />
-        <MovieRow title={t('drama')} data={drama.data} loading={drama.loading} onSelect={navigateToDetail} genreId={18} />
-        <MovieRow title={t('horror')} data={horror.data} loading={horror.loading} onSelect={navigateToDetail} genreId={27} />
+        {/* TV Shows Section Sliders */}
+        {activeSection === 'tv' && (
+          <>
+            <MovieRow title="Trending TV Shows" data={tvTrending.data} loading={tvTrending.loading} onSelect={navigateToDetail} sectionMediaType="tv" />
+            <MovieRow title="Indian TV Shows" data={tvIndian.data} loading={tvIndian.loading} onSelect={navigateToDetail} sectionMediaType="tv" />
+            <MovieRow title="Popular TV Shows" data={tvPopular.data} loading={tvPopular.loading} onSelect={navigateToDetail} sectionMediaType="tv" />
+            <MovieRow title="Action & Adventure Series" data={tvAction.data} loading={tvAction.loading} onSelect={navigateToDetail} genreId={10759} sectionMediaType="tv" />
+            <MovieRow title="Sci-Fi & Fantasy Series" data={tvSciFi.data} loading={tvSciFi.loading} onSelect={navigateToDetail} genreId={10765} sectionMediaType="tv" />
+            <MovieRow title="Crime & Thriller Series" data={tvCrime.data} loading={tvCrime.loading} onSelect={navigateToDetail} genreId={80} sectionMediaType="tv" />
+            <MovieRow title="Mystery Series" data={tvMystery.data} loading={tvMystery.loading} onSelect={navigateToDetail} genreId={9648} sectionMediaType="tv" />
+            <MovieRow title="Drama Series" data={tvDrama.data} loading={tvDrama.loading} onSelect={navigateToDetail} genreId={18} sectionMediaType="tv" />
+            <MovieRow title="Comedy Series" data={tvComedy.data} loading={tvComedy.loading} onSelect={navigateToDetail} genreId={35} sectionMediaType="tv" />
+            <MovieRow title="Family & Kids Series" data={tvFamily.data} loading={tvFamily.loading} onSelect={navigateToDetail} genreId={10751} sectionMediaType="tv" />
+            <MovieRow title="Documentary Series" data={tvDocumentary.data} loading={tvDocumentary.loading} onSelect={navigateToDetail} genreId={99} sectionMediaType="tv" />
+          </>
+        )}
+
+        {/* Anime Section Sliders */}
+        {activeSection === 'anime' && (
+          <>
+            <MovieRow
+              title="Trending Anime"
+              data={extraAnimeFeeds.trendingAniList?.results?.length ? extraAnimeFeeds.trendingAniList : animeTV.data}
+              loading={extraAnimeLoading && animeTV.loading}
+              onSelect={navigateToDetail}
+              sectionMediaType="anime"
+            />
+            <MovieRow
+              title="Top Rated Anime"
+              data={extraAnimeFeeds.topMal?.results?.length ? extraAnimeFeeds.topMal : animeAction.data}
+              loading={extraAnimeLoading && animeAction.loading}
+              onSelect={navigateToDetail}
+              sectionMediaType="anime"
+            />
+            <MovieRow title="Popular Anime Series" data={animeTV.data} loading={animeTV.loading} onSelect={navigateToDetail} genreId={16} sectionMediaType="anime" />
+            <MovieRow title="Anime Movies" data={animeMovies.data} loading={animeMovies.loading} onSelect={navigateToDetail} genreId={16} sectionMediaType="movie" />
+            <MovieRow title="Action & Adventure Anime" data={animeAction.data} loading={animeAction.loading} onSelect={navigateToDetail} genreId={10759} sectionMediaType="anime" />
+            <MovieRow title="Sci-Fi & Fantasy Anime" data={animeFantasy.data} loading={animeFantasy.loading} onSelect={navigateToDetail} genreId={10765} sectionMediaType="anime" />
+            <MovieRow title="Romance Anime" data={extraAnimeFeeds.romance} loading={extraAnimeLoading} onSelect={navigateToDetail} sectionMediaType="anime" />
+            <MovieRow title="Mystery & Psychological Anime" data={extraAnimeFeeds.mystery} loading={extraAnimeLoading} onSelect={navigateToDetail} sectionMediaType="anime" />
+            <MovieRow title="Supernatural Anime" data={extraAnimeFeeds.supernatural} loading={extraAnimeLoading} onSelect={navigateToDetail} sectionMediaType="anime" />
+            <MovieRow title="Comedy Anime" data={animeComedy.data} loading={animeComedy.loading} onSelect={navigateToDetail} genreId={35} sectionMediaType="anime" />
+          </>
+        )}
+        </Animated.View>
       </ScrollView>
     </View>
   );
@@ -468,64 +692,30 @@ const HomeScreen = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000000' },
-  stickyHeader: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 1000,
-    backgroundColor: 'rgba(0, 0, 0, 0.9)',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
+  fixedHeaderBar: {
+    width: '100%',
+    backgroundColor: 'transparent',
+    marginBottom: 4,
   },
   headerContent: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     paddingBottom: 10,
-  },
-  profileContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  greeting: {
-    color: '#FFF',
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-  subGreeting: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 12,
-    fontWeight: '500',
   },
   headerIcons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   iconButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.08)',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
-  },
-  notificationDot: {
-    position: 'absolute', top: '30%', left: '46%', width: 2.5, height: 7,
-    borderRadius: 1.5, backgroundColor: '#FF3B30',
   },
   carouselContainer: { 
     marginTop: 15, 
@@ -622,6 +812,61 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  sectionSwitcherRow: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 6,
+    gap: 10,
+  },
+  sectionSwitchPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+  },
+  sectionSwitchPillActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  sectionSwitchText: {
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  sectionSwitchTextActive: {
+    color: '#FFF',
+    fontWeight: '800',
+  },
+  headerLogo: {
+    width: 106,
+    height: 38,
+  },
+  headerAvatarBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  headerAvatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  sectionPillsWrap: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 6,
   },
 });
 

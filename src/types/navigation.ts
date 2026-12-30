@@ -45,4 +45,5 @@ export type RootStackParamList = {
     hdplay4uFilter?: { kind: 'industry' | 'lang' | 'genre'; slug: string; name: string };
   };
   Notifications: undefined;
+  DnsGuide: undefined;
 };

@@ -6,7 +6,6 @@ import {
   ScrollView, 
   TouchableOpacity, 
   Dimensions, 
-  Alert,
   Modal,
   Platform,
   StatusBar,
@@ -54,6 +53,9 @@ import ThemeText from '../components/ThemeText';
 import ProfileCard from '../components/ProfileCard';
 import { APP_VERSION, checkAppUpdates, AppUpdateInfo } from '../services/appUpdate';
 import AppUpdateModal from '../components/AppUpdateModal';
+import CustomAlertModal, { AlertVariant, CustomAlertButton } from '../components/CustomAlertModal';
+import ReportIssueModal from '../components/ReportIssueModal';
+import { safeGoBack } from '../utils/navigation';
 import BorderGlow from '../components/BorderGlow';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -134,7 +136,7 @@ const ProfileScreen = () => {
   };
 
   const openSection = (sectionId: string) => {
-    if (sectionId === 'developer' || sectionId === 'about') {
+    if (sectionId === 'developer') {
       openDevPopup();
       return;
     }
@@ -280,6 +282,23 @@ const ProfileScreen = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [updateModalVisible, setUpdateModalVisible] = useState(false);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [alertState, setAlertState] = useState<{
+    visible: boolean;
+    title: string;
+    message?: string;
+    variant?: AlertVariant;
+    buttons?: CustomAlertButton[];
+  }>({ visible: false, title: '' });
+
+  const showCustomAlert = (
+    title: string,
+    message: string,
+    variant: AlertVariant = 'info',
+    buttons?: CustomAlertButton[]
+  ) => {
+    setAlertState({ visible: true, title, message, variant, buttons });
+  };
 
   useEffect(() => {
     handleStreak();
@@ -321,10 +340,10 @@ const ProfileScreen = () => {
   const saveProfile = async () => {
     try {
       await updateProfile(displayName, avatarUri);
-      Alert.alert('Success', 'Profile updated successfully!');
       closeSheet();
+      showCustomAlert('Profile Updated', 'Your profile changes have been saved.', 'success');
     } catch (e) {
-      Alert.alert('Error', 'Failed to save profile');
+      showCustomAlert('Save Failed', 'Unable to save your profile right now.', 'danger');
     }
   };
 
@@ -335,7 +354,11 @@ const ProfileScreen = () => {
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (permission.status !== 'granted') {
-        Alert.alert('Permission Denied', 'Sorry, we need permissions to make this work!');
+        showCustomAlert(
+          'Permission Needed',
+          'Please allow camera or photo library access to update your avatar.',
+          'warning'
+        );
         return;
       }
 
@@ -355,7 +378,7 @@ const ProfileScreen = () => {
         setAvatarUri(result.assets[0].uri);
       }
     } catch (e) {
-      Alert.alert('Error', 'Something went wrong while picking image');
+      showCustomAlert('Image Error', 'Something went wrong while picking that image.', 'danger');
     }
   };
 
@@ -390,9 +413,10 @@ const ProfileScreen = () => {
   };
 
   const handleClearCache = () => {
-    Alert.alert(
+    showCustomAlert(
       'Clear App Cache',
       `This will clear ${cacheStats.formattedSize} (${cacheStats.itemCount} cached entries). Your Watchlist, Watch History, and App Settings will stay saved.`,
+      'danger',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -408,11 +432,12 @@ const ProfileScreen = () => {
                   ? `Freed ${result.freedFormatted} (${result.clearedItems} cached items)`
                   : 'Cache is already clean (0 KB)'
               );
-              Alert.alert(
+              showCustomAlert(
                 'Cleanup Complete',
                 result.clearedItems > 0
                   ? `Cleared ${result.freedFormatted} (${result.clearedItems} cached entries). Watchlist & History preserved.`
-                  : 'App cache is already clean.'
+                  : 'App cache is already clean.',
+                'success'
               );
             } finally {
               setIsClearing(false);
@@ -432,7 +457,11 @@ const ProfileScreen = () => {
         setUpdateInfo(info);
         setUpdateModalVisible(true);
       } else {
-        Alert.alert('Up to Date', `You are using the latest version (v${APP_VERSION}).`);
+        showCustomAlert(
+          'Up to Date',
+          `You are running the latest version of AVA Cinema (v${APP_VERSION}).`,
+          'update'
+        );
       }
     } finally {
       setCheckingUpdate(false);
@@ -720,8 +749,15 @@ const ProfileScreen = () => {
           <View style={styles.sheetContent}>
             <ThemeText style={styles.sheetTitle}>Help Center</ThemeText>
             <ThemeText style={styles.helpText}>
-              Need help with playback servers, subtitles, or recommendations? Reach out directly on Telegram for fast developer support.
+              Found a broken stream, missing subtitle, or bug? Submit an issue directly to our Telegram group or message developer support.
             </ThemeText>
+            <TouchableOpacity
+              style={[styles.contactBtn, { marginBottom: 12, backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.35)' }]}
+              onPress={() => closeSheet(() => setReportModalVisible(true))}
+              activeOpacity={0.85}
+            >
+              <ThemeText style={styles.contactBtnText}>Report an Issue (Auto-Post)</ThemeText>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.contactBtn}
               onPress={() => Linking.openURL('https://t.me/gaurav_tnwr00')}
@@ -730,6 +766,47 @@ const ProfileScreen = () => {
               <Send color={Colors.primary} size={18} />
               <ThemeText style={styles.contactBtnText}>Message @gaurav_tnwr00 on Telegram</ThemeText>
             </TouchableOpacity>
+          </View>
+        );
+      case 'about':
+        return (
+          <View style={styles.sheetContent}>
+            <ThemeText style={styles.sheetTitle}>{t('aboutAva') || 'About AVA'}</ThemeText>
+
+            <View style={styles.aboutHeroCard}>
+              <Image
+                source={require('../../assets/logo.png')}
+                style={styles.aboutLogo}
+                resizeMode="contain"
+              />
+              <View style={styles.aboutVersionPill}>
+                <ThemeText style={styles.aboutVersionText}>Version {APP_VERSION}</ThemeText>
+              </View>
+              <ThemeText style={styles.aboutDesc}>
+                AVA Cinema is a sleek streaming & discovery app for Movies, TV Series, and Anime — featuring curated spotlights, multi-server playback, personal Watchlist & Watch History, and multi-language support.
+              </ThemeText>
+            </View>
+
+            <View style={styles.iosListContainer}>
+              <View style={styles.iosListItem}>
+                <View style={styles.settingInfo}>
+                  <ThemeText style={styles.iosLangNativeName}>Movies, TV & Anime</ThemeText>
+                  <ThemeText style={styles.iosLangEnglishName}>Trending carousels, genres, and Spotlight feed</ThemeText>
+                </View>
+              </View>
+              <View style={styles.iosListItem}>
+                <View style={styles.settingInfo}>
+                  <ThemeText style={styles.iosLangNativeName}>Multi-Server Streaming</ThemeText>
+                  <ThemeText style={styles.iosLangEnglishName}>Fast playback switching with trailer previews</ThemeText>
+                </View>
+              </View>
+              <View style={[styles.iosListItem, { borderBottomWidth: 0 }]}>
+                <View style={styles.settingInfo}>
+                  <ThemeText style={styles.iosLangNativeName}>Local Library & Privacy</ThemeText>
+                  <ThemeText style={styles.iosLangEnglishName}>Watchlist and history stored directly on your device</ThemeText>
+                </View>
+              </View>
+            </View>
           </View>
         );
       default:
@@ -755,6 +832,31 @@ const ProfileScreen = () => {
             colors={['rgba(0,0,0,0.3)', 'rgba(0,0,0,0.8)', Colors.bg]}
             style={StyleSheet.absoluteFill}
           />
+
+          {/* Static In-Page Back & Developer Buttons */}
+          <View style={[styles.topActions, { top: insets.top + 10 }]}>
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={() => safeGoBack(navigation)}
+              activeOpacity={0.85}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <BlurView intensity={45} tint="dark" style={styles.actionBtnBlur}>
+                <ChevronLeft color="#FFF" size={22} />
+              </BlurView>
+            </TouchableOpacity>
+            
+            <TouchableOpacity 
+              style={styles.actionBtn}
+              onPress={() => openSection('developer')}
+              activeOpacity={0.85}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <BlurView intensity={45} tint="dark" style={styles.actionBtnBlur}>
+                <Code2 color="#FFF" size={20} />
+              </BlurView>
+            </TouchableOpacity>
+          </View>
           
           <Animated.View 
             entering={FadeIn.duration(800)}
@@ -858,6 +960,21 @@ const ProfileScreen = () => {
         visible={updateModalVisible}
         updateInfo={updateInfo}
         onClose={() => setUpdateModalVisible(false)}
+      />
+
+      <CustomAlertModal
+        visible={alertState.visible}
+        title={alertState.title}
+        message={alertState.message}
+        variant={alertState.variant}
+        buttons={alertState.buttons}
+        onClose={() => setAlertState((prev) => ({ ...prev, visible: false }))}
+      />
+
+      <ReportIssueModal
+        visible={reportModalVisible}
+        reporterName={displayName}
+        onClose={() => setReportModalVisible(false)}
       />
 
       <Modal
@@ -1007,31 +1124,6 @@ const ProfileScreen = () => {
           </RNAnimated.View>
         </View>
       </Modal>
-
-      {/* Top Actions */}
-      <View style={[styles.topActions, { top: insets.top + 10 }]}>
-        <TouchableOpacity
-          style={styles.actionBtn}
-          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home'))}
-          activeOpacity={0.85}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-        >
-          <BlurView intensity={45} tint="dark" style={styles.actionBtnBlur}>
-            <ChevronLeft color="#FFF" size={22} />
-          </BlurView>
-        </TouchableOpacity>
-        
-        <TouchableOpacity 
-          style={styles.actionBtn}
-          onPress={() => openSection('developer')}
-          activeOpacity={0.85}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-        >
-          <BlurView intensity={45} tint="dark" style={styles.actionBtnBlur}>
-            <Code2 color="#FFF" size={20} />
-          </BlurView>
-        </TouchableOpacity>
-      </View>
     </SafeAreaView>
   );
 };
@@ -1187,9 +1279,9 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(255,255,255,0.09)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
+    borderColor: 'rgba(255,255,255,0.1)',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1215,7 +1307,7 @@ const styles = StyleSheet.create({
   },
   logoutBtn: {
     marginTop: 10,
-    borderRadius: 20,
+    borderRadius: 999,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255, 69, 58, 0.2)',
@@ -1627,7 +1719,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.primary,
-    borderRadius: 16,
+    borderRadius: 999,
     paddingVertical: 16,
     marginTop: 10,
     gap: 10,
@@ -1690,6 +1782,41 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  aboutHeroCard: {
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  aboutLogo: {
+    width: 140,
+    height: 44,
+    marginBottom: 12,
+  },
+  aboutVersionPill: {
+    backgroundColor: 'rgba(0, 122, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(0, 122, 255, 0.35)',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    marginBottom: 12,
+  },
+  aboutVersionText: {
+    color: '#64D2FF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  aboutDesc: {
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: 'center',
+    fontWeight: '500',
   },
   versionText: {
     color: 'rgba(255,255,255,0.2)',

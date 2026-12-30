@@ -80,6 +80,7 @@ const HeroSlider = ({ data, onSelect, onIndexChange }: Props) => {
   return (
     <View style={styles.container}>
       <Carousel
+        loop={true}
         itemSize={carouselWidth}
         data={data}
         autoplay={autoplay}

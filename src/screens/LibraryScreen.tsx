@@ -10,6 +10,7 @@ import {
   Modal,
   Pressable,
   RefreshControl,
+  Animated as RNAnimated,
 } from 'react-native';
 import ThemeText from '../components/ThemeText';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,6 +29,8 @@ import {
   Star as StarIcon,
   Eye,
   X,
+  Film,
+  Sparkles,
 } from 'lucide-react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Colors } from '../constants/theme';
@@ -36,6 +39,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import { useWatchlist, Movie } from '../context/WatchlistContext';
 import { useLanguage } from '../context/LanguageContext';
+import { SquashToggle, GlidingTabBar } from '../components/MotionUI';
 import { triggerLight, triggerSelection } from '../utils/haptics';
 import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
 
@@ -59,9 +63,32 @@ const LibraryScreen = () => {
   const { t } = useLanguage();
 
   const [activeTab, setActiveTab] = useState<'watchlist' | 'history'>('watchlist');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'watched' | 'unwatched'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'movies' | 'tv' | 'watched' | 'unwatched'>('all');
   const [sortBy, setSortBy] = useState<'recent' | 'title' | 'rating'>('recent');
   const [isSortModalVisible, setIsSortModalVisible] = useState(false);
+  const filterMenuAnim = React.useRef(new RNAnimated.Value(0)).current;
+
+  const openFilterMenu = () => {
+    setIsSortModalVisible(true);
+    filterMenuAnim.setValue(0);
+    RNAnimated.spring(filterMenuAnim, {
+      toValue: 1,
+      damping: 16,
+      stiffness: 250,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const closeFilterMenu = (cb?: () => void) => {
+    RNAnimated.timing(filterMenuAnim, {
+      toValue: 0,
+      duration: 140,
+      useNativeDriver: true,
+    }).start(() => {
+      setIsSortModalVisible(false);
+      cb?.();
+    });
+  };
   const [refreshing, setRefreshing] = useState(false);
 
   useFocusEffect(
@@ -87,7 +114,11 @@ const LibraryScreen = () => {
   const filteredItems = useMemo(() => {
     let result = [...sourceList];
 
-    if (statusFilter === 'watched') {
+    if (statusFilter === 'movies') {
+      result = result.filter((item: any) => (item.mediaType || item.media_type) !== 'tv');
+    } else if (statusFilter === 'tv') {
+      result = result.filter((item: any) => (item.mediaType || item.media_type) === 'tv');
+    } else if (statusFilter === 'watched') {
       result = result.filter((item: any) => isWatched(item.id));
     } else if (statusFilter === 'unwatched') {
       result = result.filter((item: any) => !isWatched(item.id));
@@ -104,6 +135,7 @@ const LibraryScreen = () => {
 
   const navigateToDetail = (item: any) => {
     triggerLight();
+    const resolvedType = item.mediaType || (item.media_type === 'tv' ? 'tv' : 'movie');
     navigation.navigate('MovieDetail', {
       movie: {
         ...item,
@@ -111,7 +143,7 @@ const LibraryScreen = () => {
           ? releaseYear(item.release_date)
           : (item.year || 'N/A'),
         rating: item.vote_average ? formatRating(item.vote_average) : (item.rating || 'N/A'),
-        mediaType: 'movie',
+        mediaType: resolvedType,
         posterPath: item.poster_path ?? item.posterPath ?? null,
         backdropPath: item.backdrop_path ?? item.backdropPath ?? null,
       },
@@ -120,10 +152,11 @@ const LibraryScreen = () => {
 
   const navigateToWatch = (item: any) => {
     triggerLight();
+    const resolvedType = item.mediaType || (item.media_type === 'tv' ? 'tv' : 'movie');
     navigation.navigate('WatchMovie', {
       movieId: item.id,
       imdbId: item.imdbId,
-      mediaType: 'movie',
+      mediaType: resolvedType,
       hdplay4uUrl: item.hdplay4uUrl,
       movie: item,
     });
@@ -198,14 +231,14 @@ const LibraryScreen = () => {
                 </BlurView>
               </TouchableOpacity>
             )}
-            <TouchableOpacity
+            <SquashToggle
               style={styles.headerActionBtn}
-              onPress={() => setIsSortModalVisible(true)}
+              onPress={openFilterMenu}
             >
               <BlurView intensity={45} tint="dark" style={styles.actionBlur}>
                 <Filter color={sortBy !== 'recent' ? Colors.primary : '#FFF'} size={19} />
               </BlurView>
-            </TouchableOpacity>
+            </SquashToggle>
           </View>
         </View>
 
@@ -240,51 +273,36 @@ const LibraryScreen = () => {
           </BlurView>
         </Animated.View>
 
-        {/* Segmented Tab Switcher */}
+        {/* Segmented Tab Switcher with Gliding Slider */}
         <View style={styles.segmentedWrap}>
-          <View style={styles.segmentedBar}>
-            <TouchableOpacity
-              style={[styles.segmentBtn, activeTab === 'watchlist' && styles.segmentBtnActive]}
-              onPress={() => {
-                triggerSelection();
-                setActiveTab('watchlist');
-              }}
-            >
-              <Bookmark color={activeTab === 'watchlist' ? '#FFF' : Colors.textMuted} size={16} />
-              <ThemeText style={[styles.segmentText, activeTab === 'watchlist' && styles.segmentTextActive]}>
-                {t('watchlist')} ({watchlist.length})
-              </ThemeText>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.segmentBtn, activeTab === 'history' && styles.segmentBtnActive]}
-              onPress={() => {
-                triggerSelection();
-                setActiveTab('history');
-              }}
-            >
-              <History color={activeTab === 'history' ? '#FFF' : Colors.textMuted} size={16} />
-              <ThemeText style={[styles.segmentText, activeTab === 'history' && styles.segmentTextActive]}>
-                {t('history')} ({history.length})
-              </ThemeText>
-            </TouchableOpacity>
-          </View>
+          <GlidingTabBar
+            fullWidth
+            tabs={[
+              { id: 'watchlist', label: `${t('watchlist')} (${watchlist.length})`, Icon: Bookmark },
+              { id: 'history', label: `${t('history')} (${history.length})`, Icon: History },
+            ]}
+            activeId={activeTab}
+            onChange={(tab) => setActiveTab(tab)}
+          />
         </View>
 
-        {/* Filter Chips (Movie Watch Status) */}
+        {/* Filter Chips (All / Movies / TV Shows / Watched / Unwatched) with Toggle Squash */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterChipsRow}
         >
           {[
-            { id: 'all', label: 'All Movies', icon: LayoutGrid },
+            { id: 'all', label: 'All', icon: LayoutGrid },
+            { id: 'movies', label: 'Movies', icon: Film },
+            { id: 'tv', label: 'TV & Anime', icon: Sparkles },
             { id: 'watched', label: 'Watched', icon: CheckCircle2 },
             { id: 'unwatched', label: 'Unwatched', icon: Eye },
           ].map((chip) => {
             const Icon = chip.icon;
             const active = statusFilter === chip.id;
             return (
-              <TouchableOpacity
+              <SquashToggle
                 key={chip.id}
                 style={[styles.filterChip, active && styles.filterChipActive]}
                 onPress={() => {
@@ -296,7 +314,7 @@ const LibraryScreen = () => {
                 <ThemeText style={[styles.filterChipText, active && styles.filterChipTextActive]}>
                   {chip.label}
                 </ThemeText>
-              </TouchableOpacity>
+              </SquashToggle>
             );
           })}
         </ScrollView>
@@ -354,7 +372,9 @@ const LibraryScreen = () => {
                     {/* Top Left Movie / Watched Pill */}
                     <View style={styles.topLeftRow}>
                       <View style={styles.typeBadge}>
-                        <ThemeText style={styles.typeBadgeText}>MOVIE</ThemeText>
+                        <ThemeText style={styles.typeBadgeText}>
+                          {(item.mediaType || item.media_type) === 'tv' ? 'TV' : 'MOVIE'}
+                        </ThemeText>
                       </View>
                       {watched && (
                         <TouchableOpacity
@@ -425,22 +445,26 @@ const LibraryScreen = () => {
         )}
       </ScrollView>
 
-      {/* Sort Modal */}
-      <Modal
-        visible={isSortModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsSortModalVisible(false)}
-      >
+      {/* Menu-from-Button Filter/Sort Popover */}
+      {isSortModalVisible && (
         <Pressable
-          style={styles.modalOverlay}
-          onPress={() => setIsSortModalVisible(false)}
+          style={styles.filterMenuBackdrop}
+          onPress={() => closeFilterMenu()}
         >
-          <Animated.View
-            entering={FadeInDown.springify()}
-            style={styles.sortMenu}
+          <RNAnimated.View
+            style={[
+              styles.filterMenuPopover,
+              {
+                top: insets.top + 64,
+                opacity: filterMenuAnim,
+                transform: [
+                  { scale: filterMenuAnim.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }) },
+                  { translateY: filterMenuAnim.interpolate({ inputRange: [0, 1], outputRange: [-18, 0] }) },
+                ],
+              },
+            ]}
           >
-            <ThemeText style={styles.modalTitle}>{t('sortLibrary')}</ThemeText>
+            <ThemeText style={styles.filterMenuTitle}>{t('sortLibrary')}</ThemeText>
             {SORT_OPTIONS.map((option) => {
               const Icon = option.icon;
               const isSelected = sortBy === option.id;
@@ -448,24 +472,21 @@ const LibraryScreen = () => {
                 <TouchableOpacity
                   key={option.id}
                   style={[styles.sortItem, isSelected && styles.sortItemSelected]}
-                  onPress={() => {
-                    setSortBy(option.id);
-                    setIsSortModalVisible(false);
-                  }}
+                  onPress={() => closeFilterMenu(() => setSortBy(option.id))}
                 >
                   <View style={styles.sortItemLeft}>
-                    <Icon color={isSelected ? Colors.primary : 'rgba(255,255,255,0.6)'} size={20} />
+                    <Icon color={isSelected ? Colors.primary : 'rgba(255,255,255,0.65)'} size={18} />
                     <ThemeText style={[styles.sortLabel, isSelected && styles.sortLabelSelected]}>
                       {option.label}
                     </ThemeText>
                   </View>
-                  {isSelected && <Check color={Colors.primary} size={20} />}
+                  {isSelected && <Check color={Colors.primary} size={18} />}
                 </TouchableOpacity>
               );
             })}
-          </Animated.View>
+          </RNAnimated.View>
         </Pressable>
-      </Modal>
+      )}
     </SafeAreaView>
   );
 };
@@ -886,6 +907,39 @@ const styles = StyleSheet.create({
   sortLabelSelected: {
     color: '#FFF',
     fontWeight: '800',
+  },
+  filterMenuBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1200,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  filterMenuPopover: {
+    position: 'absolute',
+    right: 16,
+    width: 225,
+    borderRadius: 22,
+    backgroundColor: 'rgba(18, 20, 26, 0.96)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    padding: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.6,
+    shadowRadius: 20,
+    elevation: 20,
+  },
+  filterMenuTitle: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    marginBottom: 8,
+    paddingHorizontal: 6,
   },
 });
 
