@@ -89,7 +89,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   // A. Primary & Recommended (29)
   {
     id: 'nxsha',
-    name: 'Nxsha',
+    name: '⚡ Thunder 4K',
     provider: 'Primary Node',
     quality: '4K',
     speed: 'Fast',
@@ -106,7 +106,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'modiplay',
-    name: 'ModiPlay',
+    name: '🚀 Nova Edge',
     provider: 'Cloud Edge',
     quality: '1080p',
     speed: 'Fast',
@@ -123,7 +123,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'hdplay4u',
-    name: 'HDPlay4u',
+    name: '🎬 Cinema Direct',
     provider: 'Direct Cinema',
     quality: '1080p',
     speed: 'Fast',
@@ -139,7 +139,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'vidrift',
-    name: 'VidRift',
+    name: '🌌 Nebula 4K',
     provider: 'Ultra 4K Node',
     quality: '4K',
     speed: 'Fast',
@@ -163,7 +163,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'vidrift-dub',
-    name: 'VidRift (Dub)',
+    name: '🎧 Nebula Dub',
     provider: 'Anime Dub Node',
     quality: '1080p',
     speed: 'Fast',
@@ -182,7 +182,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'framex-pro',
-    name: 'FrameXTV',
+    name: '🔥 Blaze 4K',
     provider: 'Ultra Stream',
     quality: '4K',
     speed: 'Fast',
@@ -199,7 +199,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'vidsrc-top',
-    name: 'Vidsrc.top',
+    name: '🌍 Atlas HD',
     provider: 'Global Mirror',
     quality: '1080p',
     speed: 'Fast',
@@ -216,7 +216,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'mirrorbox',
-    name: 'Mirror-Box',
+    name: '🪞 Prism Box',
     provider: 'Mirror Edge',
     quality: '1080p',
     speed: 'Fast',
@@ -238,7 +238,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'mirrorbox-al',
-    name: 'Mirror-Box (AniList)',
+    name: '✨ Prism AniList',
     provider: 'Anime Mirror',
     quality: '1080p',
     speed: 'Fast',
@@ -257,7 +257,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'mirrorbox-mal',
-    name: 'Mirror-Box (MAL)',
+    name: '🎌 Prism MAL',
     provider: 'Anime Mirror',
     quality: '1080p',
     speed: 'Fast',
@@ -274,21 +274,21 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
         : `https://mirrorboxapi.web.app/tv/mal-${mal}/${s}/${e}`;
     },
   },
-  { id: 'vidfast-official', name: 'VidFast', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx) },
-  { id: 'vidfast-vrapid', name: 'VidFast (VRapid)', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'vrapid') },
-  { id: 'vidfast-vblaze', name: 'VidFast (VBlaze)', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'vblaze') },
-  { id: 'vidfast-cobra', name: 'VidFast (Cobra)', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'cobra') },
-  { id: 'vidfast-bravo', name: 'VidFast (Bravo)', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'bravo') },
-  { id: 'vidfast-delta', name: 'VidFast (Delta)', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'delta') },
-  { id: 'vidbolt-xyz', name: 'VidBolt', provider: 'Turbo Edge', quality: '4K', speed: 'Fast', animeMode: 'anilist', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.xyz', 'anilist', false) },
-  { id: 'vidbolt-st', name: 'VidBolt Mirror', provider: 'Turbo Edge', quality: '4K', speed: 'Fast', animeMode: 'anilist', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.st', 'anilist', false) },
-  { id: 'vidbolt-xyz-mal', name: 'VidBolt (MAL)', provider: 'Anime Edge', quality: '1080p', speed: 'Fast', animeOnly: true, animeMode: 'mal', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.xyz', 'mal', false) },
-  { id: 'vidbolt-st-mal', name: 'VidBolt Mirror (MAL)', provider: 'Anime Edge', quality: '1080p', speed: 'Fast', animeOnly: true, animeMode: 'mal', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.st', 'mal', false) },
-  { id: 'vidbolt-xyz-hindi', name: 'VidBolt (Hindi)', provider: 'Hindi Edge', quality: '1080p', speed: 'Fast', tag: 'Hindi', animeMode: 'anilist', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.xyz', 'anilist', true) },
-  { id: 'vidbolt-st-hindi', name: 'VidBolt Mirror (Hindi)', provider: 'Hindi Edge', quality: '1080p', speed: 'Fast', tag: 'Hindi', animeMode: 'anilist', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.st', 'anilist', true) },
+  { id: 'vidfast-official', name: '🏎️ Turbo Prime', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx) },
+  { id: 'vidfast-vrapid', name: '💨 Turbo Rapid', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'vrapid') },
+  { id: 'vidfast-vblaze', name: '🔥 Turbo Inferno', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'vblaze') },
+  { id: 'vidfast-cobra', name: '🐍 Turbo Viper', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'cobra') },
+  { id: 'vidfast-bravo', name: '🛡️ Turbo Shield', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'bravo') },
+  { id: 'vidfast-delta', name: '🔺 Turbo Delta', provider: 'Turbo CDN', quality: '4K', speed: 'Fast', checkable: true, buildUrl: (ctx) => buildVidFast(ctx, 'delta') },
+  { id: 'vidbolt-xyz', name: '⚡ Bolt 4K', provider: 'Turbo Edge', quality: '4K', speed: 'Fast', animeMode: 'anilist', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.xyz', 'anilist', false) },
+  { id: 'vidbolt-st', name: '🌟 Bolt Mirror', provider: 'Turbo Edge', quality: '4K', speed: 'Fast', animeMode: 'anilist', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.st', 'anilist', false) },
+  { id: 'vidbolt-xyz-mal', name: '⚡ Bolt MAL', provider: 'Anime Edge', quality: '1080p', speed: 'Fast', animeOnly: true, animeMode: 'mal', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.xyz', 'mal', false) },
+  { id: 'vidbolt-st-mal', name: '🌟 Bolt MAL II', provider: 'Anime Edge', quality: '1080p', speed: 'Fast', animeOnly: true, animeMode: 'mal', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.st', 'mal', false) },
+  { id: 'vidbolt-xyz-hindi', name: '🇮🇳 Bolt Hindi', provider: 'Hindi Edge', quality: '1080p', speed: 'Fast', tag: 'Hindi', animeMode: 'anilist', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.xyz', 'anilist', true) },
+  { id: 'vidbolt-st-hindi', name: '🇮🇳 Bolt Hindi II', provider: 'Hindi Edge', quality: '1080p', speed: 'Fast', tag: 'Hindi', animeMode: 'anilist', checkable: false, buildUrl: (ctx) => buildVidBolt(ctx, 'vidbolt.st', 'anilist', true) },
   {
     id: 'tgvid',
-    name: 'TGVID',
+    name: '✈️ Breeze HD',
     provider: 'Fast Mirror',
     quality: '1080p',
     speed: 'Fast',
@@ -305,7 +305,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: '0vidads',
-    name: '0VidAds',
+    name: '🧼 PurePlay',
     provider: 'Ad-Light Node',
     quality: '1080p',
     speed: 'Fast',
@@ -322,7 +322,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: '0vidads-anime',
-    name: '0VidAds Anime',
+    name: '🌸 PureAnime',
     provider: 'Anime Node',
     quality: '1080p',
     speed: 'Fast',
@@ -337,7 +337,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'vidlink',
-    name: 'VidLink Pro',
+    name: '💎 Crystal 4K',
     provider: 'Ultra 4K Node',
     quality: '4K',
     speed: 'Fast',
@@ -354,7 +354,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'vidlink-anime-hindi',
-    name: 'VidLink Anime (Hindi)',
+    name: '🇮🇳 Crystal Hindi',
     provider: 'Anime Node',
     quality: '1080p',
     speed: 'Fast',
@@ -369,7 +369,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'vidlink-anime-sub',
-    name: 'VidLink Anime (Sub)',
+    name: '📝 Crystal Sub',
     provider: 'Anime Node',
     quality: '1080p',
     speed: 'Fast',
@@ -384,7 +384,7 @@ export const STREAMING_SERVERS: StreamingServerEntry[] = [
   },
   {
     id: 'vidlink-anime-dub',
-    name: 'VidLink Anime (Dub)',
+    name: '🎙️ Crystal Dub',
     provider: 'Anime Node',
     quality: '1080p',
     speed: 'Fast',

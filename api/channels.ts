@@ -54,7 +54,7 @@ const BASE_PLAYLIST_SOURCES: SourceMeta[] = [
   // Free-TV
   { id: 'freetv', name: 'Free-TV', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8' },
   // FAST TV
-  { id: 'tubi', name: 'Tubi TV', url: 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/refs/heads/main/playlists/tubi_all.m3u' },
+  { id: 'india', name: 'Indian TV', url: 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_in.m3u' },
   { id: 'roku', name: 'The Roku Channel', url: 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/refs/heads/main/playlists/roku_all.m3u' },
   { id: 'distro', name: 'Distro TV', url: 'https://www.apsattv.com/distro.m3u' },
   { id: 'freelivesports', name: 'FreeLiveSports', url: 'https://www.apsattv.com/freelivesports.m3u' },
@@ -200,9 +200,19 @@ async function fetchChannelsData(): Promise<void> {
         const comma = line.lastIndexOf(',');
         currentName = comma !== -1 ? line.slice(comma + 1).trim() : '';
       } else if (!line.startsWith('#') && /^https?:\/\//i.test(line)) {
+        const cleanUrl = line.split('|')[0].trim();
         const tvgId = (currentAttrs['tvg-id'] || '').toLowerCase();
         const cInfo = (tvgId && metaMap.get(tvgId)) || {};
         const displayName = (currentName || currentAttrs['tvg-name'] || 'Live Channel').trim();
+        const isDead =
+          /d35j504z0x2vu2\.cloudfront\.net|d3s7x6kmqcnb6b\.cloudfront\.net|d1g8wgjurz8via\.cloudfront\.net|stream\.ottlive\.co\.in|tvsen6\.aynaott\.com/i.test(
+            cleanUrl
+          ) || /\[geo-blocked\]|\[not 24\/7\]|[ⓈⒼ]/i.test(displayName);
+        if (isDead) {
+          currentAttrs = {};
+          currentName = '';
+          continue;
+        }
         const rawLogo = currentAttrs['tvg-logo'] || cInfo.logo || '';
         const logo = /^https?:\/\//i.test(rawLogo) ? rawLogo : fallbackLogo(displayName);
         const rawLangs = currentAttrs['tvg-language']
@@ -225,8 +235,8 @@ async function fetchChannelsData(): Promise<void> {
           languages,
           source: srcMeta.id,
           sourceName: srcMeta.name,
-          url: line,
-          urls: [line],
+          url: cleanUrl,
+          urls: [cleanUrl],
           streamCount: 1,
         });
 

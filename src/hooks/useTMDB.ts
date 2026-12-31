@@ -214,47 +214,72 @@ export const useSearch = (query: string, debounceMs = 400) => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!query.trim()) {
+    const clean = query.trim();
+    if (!clean) {
       setData(null);
       setHdplayData(null);
       setLoading(false);
       return;
     }
+    let active = true;
     setLoading(true);
     setError(null);
     const timer = setTimeout(async () => {
       try {
         const [tmdbResult, hdResult] = await Promise.all([
-          searchMulti(query.trim(), 1, language).catch(() => null),
-          searchHDPlay(query.trim()).catch(() => null),
+          searchMulti(clean, 1, language).catch(() => null),
+          searchHDPlay(clean).catch(() => null),
         ]);
+        if (!active) return;
+
+        const qLower = clean.toLowerCase();
+        const relevanceScore = (title: string): number => {
+          const t = (title || '').toLowerCase().trim();
+          if (t === qLower) return 100;
+          if (t.startsWith(qLower)) return 60;
+          if (t.includes(qLower)) return 30;
+          return 0;
+        };
+
         const filteredTmdb = tmdbResult
           ? {
               ...tmdbResult,
-              results: (tmdbResult.results || []).map((r: any) => ({
-                ...r,
-                title: r.title || r.name || 'Untitled',
-                release_date: r.release_date || r.first_air_date || '',
-              })),
+              results: (tmdbResult.results || [])
+                .map((r: any) => ({
+                  ...r,
+                  title: r.title || r.name || 'Untitled',
+                  release_date: r.release_date || r.first_air_date || '',
+                }))
+                .sort((a: any, b: any) => {
+                  const sDiff = relevanceScore(b.title) - relevanceScore(a.title);
+                  if (sDiff !== 0) return sDiff;
+                  return (b.popularity || 0) - (a.popularity || 0);
+                }),
             }
           : null;
+
+        // Keep BOTH movies and TV series so the TV Shows tab works accurately
         const filteredHd = hdResult
           ? {
               ...hdResult,
-              results: (hdResult.results || []).filter(
-                (r) => r.type !== 'series' && !r.link?.includes('/series/')
-              ),
+              results: (hdResult.results || []).sort((a, b) => {
+                return relevanceScore(b.title) - relevanceScore(a.title);
+              }),
             }
           : null;
+
         setData(filteredTmdb);
         setHdplayData(filteredHd);
       } catch (e: any) {
-        setError(e.message ?? 'Search failed');
+        if (active) setError(e.message ?? 'Search failed');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }, debounceMs);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [query, debounceMs, language]);
 
   return { data, hdplayData, loading, error };

@@ -31,6 +31,12 @@ import {
   Trash2,
   Check,
   Tv,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Clock,
+  ShieldCheck,
+  ChevronDown,
 } from 'lucide-react-native';
 import ThemeText from '../components/ThemeText';
 import LiveTvPlayer from '../components/LiveTvPlayer';
@@ -39,6 +45,9 @@ import { SquashToggle } from '../components/MotionUI';
 import { Colors } from '../constants/theme';
 import {
   LiveChannel,
+  CustomPlaylistSource,
+  XtreamAccountMeta,
+  VERIFIED_VIP_PORTALS,
   LIVE_CATEGORIES,
   LIVE_REGIONS,
   LIVE_LANGUAGES,
@@ -51,8 +60,24 @@ import {
   saveFavorites,
   getSavedCustomChannels,
   saveCustomChannels,
+  getSavedCustomSources,
+  saveCustomSources,
+  getActiveVipPortals,
+  markPortalExpired,
+  isCustomCleared,
+  setCustomCleared,
+  formatExpiryDateTime,
+  formatExpiryRemaining,
+  isPortalExpired,
+  extractXtreamFromUrl,
+  extractStalkerFromText,
+  normalizeMacAddress,
+  normalizeServerUrl,
   loadCustomPlaylistFromUrl,
-  buildXtreamUrl,
+  loadXtreamWithMeta,
+  loadStalkerWithMeta,
+  verifyAndPrunePortals,
+  reloadSavedCustomSources,
   fallbackAvatarUrl,
   getWebStreamUrl,
 } from '../services/livetv';
@@ -86,13 +111,13 @@ const StreamerLogoCard = React.memo(({
         style={[
           styles.streamerCircle,
           { backgroundColor: brand.bgColor },
-          Boolean(brand.logo && !imgFailed) && styles.streamerCircleHasImg,
+          Boolean((brand.localLogo || brand.logo) && !imgFailed) && styles.streamerCircleHasImg,
           active && styles.streamerCircleActive,
         ]}
       >
-        {brand.logo && !imgFailed ? (
+        {(brand.localLogo || brand.logo) && !imgFailed ? (
           <Image
-            source={{ uri: brand.logo }}
+            source={brand.localLogo ? brand.localLogo : { uri: brand.logo }}
             style={styles.streamerLogoImg}
             resizeMode="cover"
             onError={() => setImgFailed(true)}
@@ -126,17 +151,18 @@ const ChannelLogo = React.memo(({ uri, name, size = 48 }: { uri?: string; name: 
   const finalUri = !errored && uri ? uri : fallbackAvatarUrl(name);
 
   return (
-    <Image
-      source={{ uri: finalUri }}
-      style={{
-        width: size,
-        height: size,
-        borderRadius: 12,
-        backgroundColor: '#1E1E22',
-      }}
-      resizeMode="contain"
-      onError={() => setErrored(true)}
-    />
+    <View style={styles.logoFrame}>
+      <Image
+        source={{ uri: finalUri }}
+        style={{
+          width: size - 4,
+          height: size - 4,
+          borderRadius: 12,
+        }}
+        resizeMode="contain"
+        onError={() => setErrored(true)}
+      />
+    </View>
   );
 });
 
@@ -247,31 +273,116 @@ const LiveTvScreen = () => {
   const closeCustomModal = () => {
     setCustomModalVisible(false);
   };
-  const [customTab, setCustomTab] = useState<'url' | 'xtream'>('url');
+  const [customTab, setCustomTab] = useState<'url' | 'xtream' | 'stalker' | 'portals'>('url');
   const [customUrl, setCustomUrl] = useState('');
   const [xtreamHost, setXtreamHost] = useState('');
   const [xtreamUser, setXtreamUser] = useState('');
   const [xtreamPass, setXtreamPass] = useState('');
+  const [portalUrl, setPortalUrl] = useState('');
+  const [portalMac, setPortalMac] = useState('');
+  const [showXtreamPass, setShowXtreamPass] = useState(false);
   const [customLoading, setCustomLoading] = useState(false);
   const [customError, setCustomError] = useState('');
+  const [customSources, setCustomSources] = useState<CustomPlaylistSource[]>([]);
+  const [vipPortals, setVipPortals] = useState<CustomPlaylistSource[]>(() =>
+    VERIFIED_VIP_PORTALS.filter((p) => !isPortalExpired(p.expTimestamp, p.status))
+  );
+  const [xtreamMeta, setXtreamMeta] = useState<XtreamAccountMeta | null>(null);
+  const [selectedCustomGroup, setSelectedCustomGroup] = useState('all');
+  const [selectedFavCategory, setSelectedFavCategory] = useState('all');
+  const [groupPickerOpen, setGroupPickerOpen] = useState(false);
+  const [groupSearch, setGroupSearch] = useState('');
+  const [activeVipId, setActiveVipId] = useState<string>(VERIFIED_VIP_PORTALS[0].id);
+  const [vipLoadingId, setVipLoadingId] = useState<string | null>(null);
 
   const loadData = useCallback(async (force = false) => {
     try {
       setLoadError('');
-      // Load saved favorites, custom channels & persistent disk cache immediately (<20ms)
-      const [favs, custom, diskCache] = await Promise.all([
+      // Load saved favorites, custom preview channels, compact sources, active VIP portals & disk cache (<20ms)
+      const [favs, customPreview, savedSources, activeVips, userCleared, diskCache] = await Promise.all([
         getSavedFavorites(),
         getSavedCustomChannels(),
+        getSavedCustomSources(),
+        getActiveVipPortals(),
+        isCustomCleared(),
         !force ? getPersistentLiveCache() : Promise.resolve(null),
       ]);
       setFavorites(favs);
-      setCustomChannels(custom);
+      setCustomChannels(customPreview);
+      setCustomSources(savedSources);
+      setVipPortals(activeVips);
       if (diskCache && diskCache.channels.length > 0) {
         setAllChannels(diskCache.channels);
         setSourceCounts(diskCache.sourceCounts);
-        if (!diskCache.isStale && !force) {
-          return;
-        }
+      }
+
+      // Reload & auto-prune expired custom/Xtream sources in background, or auto-load working Xtream on first start
+      if (savedSources.length > 0) {
+        reloadSavedCustomSources()
+          .then(async (reloaded) => {
+            setCustomSources(reloaded.activeSources);
+            if (reloaded.channels.length > 0) {
+              setCustomChannels(reloaded.channels);
+            } else if (reloaded.removedExpired.length > 0) {
+              setCustomChannels([]);
+            }
+            if (reloaded.meta) {
+              setXtreamMeta(reloaded.meta);
+            }
+            if (reloaded.removedExpired.length > 0) {
+              setVipPortals(await getActiveVipPortals());
+            }
+          })
+          .catch(() => {});
+      } else if (!userCleared && activeVips.length > 0) {
+        const defaultPortal = activeVips[0];
+        setActiveVipId(defaultPortal.id);
+        loadXtreamWithMeta(
+          defaultPortal.host || '',
+          defaultPortal.username || '',
+          defaultPortal.password || ''
+        )
+          .then(async (res) => {
+            const metaPortal: CustomPlaylistSource = {
+              ...defaultPortal,
+              channelCount: res.channels.length,
+              status: res.meta.status,
+              expDate: res.meta.expDate,
+              expTimestamp: res.meta.expTimestamp,
+              maxConnections: res.meta.maxConnections,
+            };
+            setXtreamMeta(res.meta);
+            setCustomChannels(res.channels);
+            setCustomSources([metaPortal]);
+            await Promise.all([saveCustomSources([metaPortal]), saveCustomChannels(res.channels)]);
+          })
+          .catch(async (err: any) => {
+            if (/expired|invalid|blocked|401/i.test(err?.message || '')) {
+              await markPortalExpired(defaultPortal.id);
+              setVipPortals(await getActiveVipPortals());
+            }
+          });
+      }
+
+      // Live background check across ALL VIP & custom portals so any expired/blocked portal is removed automatically
+      verifyAndPrunePortals([...activeVips, ...savedSources])
+        .then(async ({ removedIds }) => {
+          if (removedIds.length > 0) {
+            const nextVips = await getActiveVipPortals();
+            setVipPortals(nextVips);
+            const remainingSaved = savedSources.filter((s) => !removedIds.includes(s.id));
+            setCustomSources(remainingSaved);
+            await saveCustomSources(remainingSaved);
+            if (remainingSaved.length === 0) {
+              setCustomChannels([]);
+              await saveCustomChannels([]);
+            }
+          }
+        })
+        .catch(() => {});
+
+      if (diskCache && diskCache.channels.length > 0 && !diskCache.isStale && !force) {
+        return;
       }
 
       // Fetch/revalidate remote playlists (Sony LIV, Zee5, Yupp TV, Dangal Play, etc.) in background
@@ -287,6 +398,30 @@ const LiveTvScreen = () => {
       setRefreshing(false);
     }
   }, []);
+
+  // Periodic local expiry watcher: removes any expired portal the moment its expiry time arrives
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      const expired = vipPortals.filter((p) => isPortalExpired(p.expTimestamp, p.status));
+      const expiredSaved = customSources.filter((s) => isPortalExpired(s.expTimestamp, s.status));
+      if (expired.length === 0 && expiredSaved.length === 0) return;
+
+      for (const p of [...expired, ...expiredSaved]) {
+        await markPortalExpired(p.id);
+      }
+      const nextVips = await getActiveVipPortals();
+      setVipPortals(nextVips);
+      const nextSaved = customSources.filter((s) => !isPortalExpired(s.expTimestamp, s.status));
+      setCustomSources(nextSaved);
+      await saveCustomSources(nextSaved);
+      if (expired.some((p) => p.id === activeVipId) || nextSaved.length === 0) {
+        setCustomChannels([]);
+        await saveCustomChannels([]);
+        setXtreamMeta(null);
+      }
+    }, 60000);
+    return () => clearInterval(interval);
+  }, [vipPortals, customSources, activeVipId]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -389,9 +524,8 @@ const LiveTvScreen = () => {
         url: 'https://feeds.intoday.in/aajtak/api/aajtakhd/master.m3u8',
         urls: [
           'https://feeds.intoday.in/aajtak/api/aajtakhd/master.m3u8',
-          'https://d1rc86nwwc9fag.cloudfront.net/vglive-sk-791258/master.m3u8',
         ],
-        streamCount: 2,
+        streamCount: 1,
         isMpd: false,
       },
       {
@@ -403,8 +537,9 @@ const LiveTvScreen = () => {
         languages: ['hin'],
         source: 'sonyliv',
         sourceName: 'Sony LIV',
-        url: 'https://sonylifetime.streamxlivenow.workers.dev/sethdgb.m3u8',
-        urls: ['https://sonylifetime.streamxlivenow.workers.dev/sethdgb.m3u8'],
+        metadataUrl: 'https://sonylifetime.streamxlivenow.workers.dev/sethdgb.json',
+        url: 'https://sonylifetime.streamxlivenow.workers.dev/sethdgb.json',
+        urls: ['https://sonylifetime.streamxlivenow.workers.dev/sethdgb.json'],
         streamCount: 1,
         isMpd: false,
       },
@@ -420,23 +555,40 @@ const LiveTvScreen = () => {
         url: 'https://dknttpxmr0dwf.cloudfront.net/index_57.m3u8',
         urls: [
           'https://dknttpxmr0dwf.cloudfront.net/index_57.m3u8',
-          'https://dknttpxmr0dwf.cloudfront.net/index_2.m3u8',
+          'https://dt3lrqnyx3dks.cloudfront.net/index.m3u8',
+          'https://vg-zeefta.akamaized.net/ptnr-yupptv/title-zeenews/v1/master/611d79b11b77e2f571934fd80ca1413453772ac7/8744f9fb-d696-4204-9795-5215ad930c39/main.m3u8',
         ],
-        streamCount: 2,
+        streamCount: 3,
         isMpd: false,
       },
     ];
 
-    // Attach any additional backup links discovered across merged playlists
+    // Attach resolved live URLs (e.g. Sony LIV direct dishmt.slivcdn.com) & backup links
     return featured.map((f) => {
+      const targetName = f.name.toLowerCase().split(' (')[0].trim();
       const match = allChannels.find(
-        (c) => c.name.toLowerCase().trim() === f.name.toLowerCase().split(' (')[0].trim()
+        (c) =>
+          c.name.toLowerCase().trim() === targetName ||
+          (f.source === 'sonyliv' &&
+            Array.isArray(c.streams) &&
+            c.streams.some((s) => s.metadataUrl && s.metadataUrl === f.metadataUrl))
       );
       if (match && match.urls.length > 0) {
-        const mergedUrls = Array.from(new Set([...f.urls, ...match.urls]));
+        const mergedUrls =
+          f.source === 'sonyliv'
+            ? Array.from(new Set([...match.urls.filter((u) => u.includes('slivcdn')), ...match.urls]))
+            : Array.from(new Set([...f.urls, ...match.urls]));
         return {
           ...f,
+          url: mergedUrls[0] || f.url,
           urls: mergedUrls,
+          streams: match.streams,
+          metadataUrl: match.metadataUrl || f.metadataUrl,
+          drm: match.drm,
+          clearKeys: match.clearKeys,
+          cookie: match.cookie,
+          userAgent: match.userAgent,
+          headers: match.headers,
           streamCount: mergedUrls.length,
         };
       }
@@ -444,19 +596,59 @@ const LiveTvScreen = () => {
     });
   }, [allChannels]);
 
+  // OTT Navigator-style group list extracted from custom playlist channels
+  const customGroups = useMemo(() => {
+    if (customChannels.length === 0) return [];
+    const counts = new Map<string, number>();
+    for (const c of customChannels) {
+      const g = (c.category || 'All Channels').trim();
+      counts.set(g, (counts.get(g) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
+  }, [customChannels]);
+
+  const favoriteCategories = useMemo(() => {
+    if (favorites.length === 0) return [];
+    const counts = new Map<string, number>();
+    for (const c of favorites) {
+      const cat = (c.category || 'Entertainment').trim();
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
+  }, [favorites]);
+
+  const clearAllFavorites = async () => {
+    triggerLight();
+    setFavorites([]);
+    setSelectedFavCategory('all');
+    await saveFavorites([]);
+  };
+
   // Fast A-Z sort without slow Hermes localeCompare on every render
   const filteredChannels = useMemo(() => {
-    // When user types a search query, search across ALL channels & playlists so nothing is hidden!
+    // Search stays scoped to Favorites / My Playlist when inside those views, otherwise searches across everything
     const isSearching = Boolean(searchQuery.trim());
     let list: LiveChannel[] = isSearching
-      ? combinedChannels
+      ? showCustomOnly
+        ? customChannels
+        : showFavoritesOnly
+        ? favorites
+        : combinedChannels
       : showFavoritesOnly
       ? favorites
       : showCustomOnly
       ? customChannels
       : combinedChannels;
 
-    let needsSort = !isSearching && (showFavoritesOnly || showCustomOnly);
+    let needsSort = !isSearching && showFavoritesOnly;
+
+    if (!isSearching && showCustomOnly && selectedCustomGroup !== 'all') {
+      list = list.filter((c) => (c.category || '').trim() === selectedCustomGroup);
+    }
+
+    if (!isSearching && showFavoritesOnly && selectedFavCategory !== 'all') {
+      list = list.filter((c) => (c.category || 'Entertainment').trim() === selectedFavCategory);
+    }
 
     if (!isSearching && !showFavoritesOnly && !showCustomOnly) {
       if (selectedStreamer !== 'all') {
@@ -512,6 +704,8 @@ const LiveTvScreen = () => {
     selectedCategory,
     selectedRegion,
     selectedLanguage,
+    selectedCustomGroup,
+    selectedFavCategory,
     searchQuery,
   ]);
 
@@ -525,6 +719,8 @@ const LiveTvScreen = () => {
     selectedStreamer,
     showFavoritesOnly,
     showCustomOnly,
+    selectedCustomGroup,
+    selectedFavCategory,
     searchQuery,
   ]);
 
@@ -557,42 +753,195 @@ const LiveTvScreen = () => {
   const openPlayer = useCallback(
     (channel: LiveChannel) => {
       triggerLight();
+      // If user tapped a channel inside a specific streamer section (e.g. Sony LIV / ZEE5),
+      // prioritize that streamer's live HLS stream variant at index 0.
+      let targetChannel = channel;
+      if (
+        selectedStreamer !== 'all' &&
+        Array.isArray(channel.streams) &&
+        channel.streams.length > 1
+      ) {
+        const reorderedStreams = [...channel.streams].sort((a, b) => {
+          const aMatch = a.source === selectedStreamer ? 0 : 1;
+          const bMatch = b.source === selectedStreamer ? 0 : 1;
+          if (aMatch !== bMatch) return aMatch - bMatch;
+          const aMpd = a.isMpd ? 1 : 0;
+          const bMpd = b.isMpd ? 1 : 0;
+          return aMpd - bMpd;
+        });
+        const reorderedUrls = reorderedStreams.map((s) => s.url);
+        targetChannel = {
+          ...channel,
+          source: reorderedStreams[0].source || channel.source,
+          sourceName: reorderedStreams[0].sourceName || channel.sourceName,
+          metadataUrl: reorderedStreams[0].metadataUrl,
+          url: reorderedUrls[0],
+          urls: reorderedUrls,
+          streams: reorderedStreams,
+          isMpd: reorderedStreams[0].isMpd,
+          drm: reorderedStreams[0].drm,
+          clearKeys: reorderedStreams[0].clearKeys,
+          cookie: reorderedStreams[0].cookie,
+          userAgent: reorderedStreams[0].userAgent,
+          headers: reorderedStreams[0].headers,
+        };
+      }
+      const tappedIdx = filteredChannels.findIndex(
+        (c) => c.id === channel.id && c.url === channel.url
+      );
+      const start = tappedIdx > 20 ? tappedIdx - 20 : 0;
+      const nearby =
+        filteredChannels.length > 0
+          ? filteredChannels.slice(start, start + 80)
+          : [targetChannel];
       navigation.navigate('LiveTvPlayer', {
-        channel,
-        channels: filteredChannels.length > 0 ? filteredChannels.slice(0, 80) : [channel],
+        channel: targetChannel,
+        channels: nearby,
       });
     },
-    [navigation, filteredChannels]
+    [navigation, filteredChannels, selectedStreamer]
   );
 
   const handleLoadCustom = async () => {
     setCustomError('');
-    let url = customUrl.trim();
-    if (customTab === 'xtream') {
-      if (!xtreamHost.trim() || !xtreamUser.trim() || !xtreamPass.trim()) {
-        setCustomError('Enter Xtream host URL, username, and password.');
-        return;
-      }
-      url = buildXtreamUrl(xtreamHost, xtreamUser, xtreamPass);
-    } else if (!url) {
-      setCustomError('Enter a direct stream URL (.m3u8 / .mpd) or M3U playlist URL.');
-      return;
-    }
-
     setCustomLoading(true);
     try {
-      const parsed = await loadCustomPlaylistFromUrl(url);
-      const next = [...parsed, ...customChannels].slice(0, 500);
-      setCustomChannels(next);
-      await saveCustomChannels(next);
+      let parsed: LiveChannel[] = [];
+      let newSource: CustomPlaylistSource;
+
+      if (customTab === 'xtream') {
+        const extracted = extractXtreamFromUrl(xtreamHost);
+        const effHost = extracted?.host || normalizeServerUrl(xtreamHost);
+        const effUser = (xtreamUser.trim() || extracted?.username || '').replace(/\s+/g, '');
+        const effPass = (xtreamPass.trim() || extracted?.password || '').replace(/\s+/g, '');
+        if (!effHost || !effUser || !effPass) {
+          setCustomError('Enter Xtream server URL, username, and password.');
+          setCustomLoading(false);
+          return;
+        }
+        const res = await loadXtreamWithMeta(effHost, effUser, effPass);
+        parsed = res.channels;
+        setXtreamMeta(res.meta);
+        newSource = {
+          id: `xtream-${effHost}-${effUser}`,
+          type: 'xtream',
+          label: `${res.meta.host.replace(/^https?:\/\//i, '')} (${effUser})`,
+          host: effHost,
+          username: effUser,
+          password: effPass,
+          addedAt: Date.now(),
+          channelCount: parsed.length,
+          status: res.meta.status,
+          expDate: res.meta.expDate,
+          expTimestamp: res.meta.expTimestamp,
+          maxConnections: res.meta.maxConnections,
+        };
+      } else if (customTab === 'stalker') {
+        const parsedBlock = extractStalkerFromText(`${portalUrl}\n${portalMac}`);
+        const effPortal = normalizeServerUrl(portalUrl.trim() || parsedBlock.portalUrl || '');
+        const effMac = normalizeMacAddress(portalMac.trim() || parsedBlock.mac || '');
+        if (!effPortal || !effMac) {
+          setCustomError('Enter Stalker Portal URL (http://.../c) and MAC Address (00:1A:79:...).');
+          setCustomLoading(false);
+          return;
+        }
+        const res = await loadStalkerWithMeta(effPortal, effMac);
+        parsed = res.channels;
+        setXtreamMeta(res.meta);
+        newSource = {
+          id: `stalker-${effPortal}-${effMac}`,
+          type: 'stalker',
+          label: `${res.meta.host.replace(/^https?:\/\//i, '')} (MAC)`,
+          host: effPortal,
+          mac: effMac,
+          addedAt: Date.now(),
+          channelCount: parsed.length,
+          status: res.meta.status,
+          expDate: res.meta.expDate,
+          expTimestamp: res.meta.expTimestamp,
+        };
+      } else {
+        const rawUrl = customUrl.trim();
+        if (!rawUrl) {
+          setCustomError('Enter a direct stream URL (.m3u8 / .mpd), M3U/get.php URL, or Portal+MAC.');
+          setCustomLoading(false);
+          return;
+        }
+        const extracted = extractXtreamFromUrl(rawUrl);
+        const extractedMac = extractStalkerFromText(rawUrl);
+        if (extracted) {
+          const res = await loadXtreamWithMeta(extracted.host, extracted.username, extracted.password);
+          parsed = res.channels;
+          setXtreamMeta(res.meta);
+          newSource = {
+            id: `xtream-${extracted.host}-${extracted.username}`,
+            type: 'xtream',
+            label: `${res.meta.host.replace(/^https?:\/\//i, '')} (${extracted.username})`,
+            host: extracted.host,
+            username: extracted.username,
+            password: extracted.password,
+            addedAt: Date.now(),
+            channelCount: parsed.length,
+            status: res.meta.status,
+            expDate: res.meta.expDate,
+            expTimestamp: res.meta.expTimestamp,
+            maxConnections: res.meta.maxConnections,
+          };
+        } else if (extractedMac.portalUrl && extractedMac.mac) {
+          const res = await loadStalkerWithMeta(extractedMac.portalUrl, extractedMac.mac);
+          parsed = res.channels;
+          setXtreamMeta(res.meta);
+          newSource = {
+            id: `stalker-${extractedMac.portalUrl}-${extractedMac.mac}`,
+            type: 'stalker',
+            label: `${res.meta.host.replace(/^https?:\/\//i, '')} (MAC)`,
+            host: extractedMac.portalUrl,
+            mac: extractedMac.mac,
+            addedAt: Date.now(),
+            channelCount: parsed.length,
+            status: res.meta.status,
+            expDate: res.meta.expDate,
+            expTimestamp: res.meta.expTimestamp,
+          };
+        } else {
+          const normalized = normalizeServerUrl(rawUrl);
+          parsed = await loadCustomPlaylistFromUrl(normalized);
+          newSource = {
+            id: `m3u-${normalized}`,
+            type: parsed.length === 1 ? 'direct' : 'm3u',
+            label: parsed[0]?.sourceName || 'Custom M3U',
+            url: normalized,
+            addedAt: Date.now(),
+            channelCount: parsed.length,
+          };
+        }
+      }
+
+      // Deduplicate/merge custom sources and keep ALL parsed channels in memory (no 500-item chop!)
+      await setCustomCleared(false);
+      const nextSources = [
+        newSource,
+        ...customSources.filter((s) => s.id !== newSource.id),
+      ].slice(0, 10);
+      setCustomSources(nextSources);
+      await saveCustomSources(nextSources);
+
+      const incomingIds = new Set(parsed.map((c) => c.id));
+      const nextChannels = [
+        ...parsed,
+        ...customChannels.filter((c) => !incomingIds.has(c.id)),
+      ];
+      setCustomChannels(nextChannels);
+      await saveCustomChannels(nextChannels);
+
       setCustomUrl('');
       setCustomModalVisible(false);
       setShowFavoritesOnly(false);
       setShowCustomOnly(true);
+      setSelectedCustomGroup('all');
       setSelectedStreamer('all');
       if (parsed.length === 1) {
-        // Direct single stream URL plays immediately
-        navigation.navigate('LiveTvPlayer', { channel: parsed[0], channels: next });
+        navigation.navigate('LiveTvPlayer', { channel: parsed[0], channels: nextChannels });
       }
     } catch (err: any) {
       setCustomError(err?.message || 'Failed to load custom stream or playlist.');
@@ -601,10 +950,113 @@ const LiveTvScreen = () => {
     }
   };
 
+  const loadVerifiedVipPortal = async (portal: CustomPlaylistSource) => {
+    triggerSelection();
+    setActiveVipId(portal.id);
+    setVipLoadingId(portal.id);
+    setLoadError('');
+    try {
+      let res: { channels: LiveChannel[]; meta: XtreamAccountMeta };
+      if (portal.type === 'stalker' && portal.host && portal.mac) {
+        res = await loadStalkerWithMeta(portal.host, portal.mac);
+      } else if (portal.type === 'xtream' && portal.host && portal.username && portal.password) {
+        res = await loadXtreamWithMeta(portal.host, portal.username, portal.password);
+      } else {
+        return;
+      }
+      await setCustomCleared(false);
+      setXtreamMeta(res.meta);
+      const userAddedOnly = customChannels.filter(
+        (c) => !c.id.startsWith('xtream-falcon-sa.xyz-') && !c.id.startsWith('stalker-')
+      );
+      const mergedCustom = [...res.channels, ...userAddedOnly];
+      setCustomChannels(mergedCustom);
+      setSelectedCustomGroup('all');
+      const updatedPortal: CustomPlaylistSource = {
+        ...portal,
+        channelCount: res.channels.length,
+        status: res.meta.status,
+        expDate: res.meta.expDate || portal.expDate,
+        expTimestamp: res.meta.expTimestamp ?? portal.expTimestamp,
+        maxConnections: res.meta.maxConnections || portal.maxConnections,
+      };
+      const nextSources = [
+        updatedPortal,
+        ...customSources.filter((s) => !s.id.startsWith('vip-')),
+      ].slice(0, 10);
+      setCustomSources(nextSources);
+      await Promise.all([saveCustomSources(nextSources), saveCustomChannels(mergedCustom)]);
+      setVipPortals(await getActiveVipPortals());
+    } catch (err: any) {
+      const msg = err?.message || `Unable to connect to ${portal.label}`;
+      if (/expired|invalid|blocked|suspended|not registered|401/i.test(msg)) {
+        await markPortalExpired(portal.id);
+        const remaining = await getActiveVipPortals();
+        setVipPortals(remaining);
+        const nextSources = customSources.filter((s) => s.id !== portal.id);
+        setCustomSources(nextSources);
+        await saveCustomSources(nextSources);
+      }
+      setLoadError(msg);
+    } finally {
+      setVipLoadingId(null);
+    }
+  };
+
+  const removeCustomSource = async (source: CustomPlaylistSource) => {
+    triggerLight();
+    const nextSources = customSources.filter((s) => s.id !== source.id);
+    setCustomSources(nextSources);
+    await saveCustomSources(nextSources);
+    if (source.id.startsWith('vip-')) {
+      await markPortalExpired(source.id);
+      setVipPortals(await getActiveVipPortals());
+    }
+    const reloaded = await reloadSavedCustomSources();
+    setCustomChannels(reloaded.channels);
+    setXtreamMeta(reloaded.meta);
+    await saveCustomChannels(reloaded.channels);
+  };
+
+  const refreshCustomSources = async () => {
+    triggerLight();
+    setRefreshing(true);
+    try {
+      const [reloaded, currentVip] = await Promise.all([
+        reloadSavedCustomSources(),
+        getActiveVipPortals(),
+      ]);
+      const vipPruned = await verifyAndPrunePortals(currentVip);
+      const removedVipLabels = currentVip
+        .filter((p) => vipPruned.removedIds.includes(p.id))
+        .map((p) => p.label);
+      const filteredSources =
+        vipPruned.removedIds.length > 0
+          ? reloaded.activeSources.filter((s) => !vipPruned.removedIds.includes(s.id))
+          : reloaded.activeSources;
+      if (vipPruned.removedIds.length > 0 && filteredSources.length !== reloaded.activeSources.length) {
+        await saveCustomSources(filteredSources);
+      }
+      setCustomSources(filteredSources);
+      setCustomChannels(reloaded.channels);
+      setXtreamMeta(reloaded.meta);
+      setVipPortals(vipPruned.active);
+      const allRemoved = Array.from(new Set([...reloaded.removedExpired, ...removedVipLabels]));
+      if (allRemoved.length > 0) {
+        setLoadError(`Removed expired: ${allRemoved.join(', ')}`);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const clearCustomChannels = async () => {
     triggerLight();
     setCustomChannels([]);
-    await saveCustomChannels([]);
+    setCustomSources([]);
+    setXtreamMeta(null);
+    setSelectedCustomGroup('all');
+    await Promise.all([saveCustomChannels([]), saveCustomSources([]), setCustomCleared(true)]);
     setShowCustomOnly(false);
   };
 
@@ -778,32 +1230,36 @@ const LiveTvScreen = () => {
           </ThemeText>
         </SquashToggle>
 
-        {customChannels.length > 0 && (
-          <SquashToggle
+        <SquashToggle
+          style={[
+            styles.categoryPill,
+            showCustomOnly && styles.categoryPillActive,
+          ]}
+          onPress={() => {
+            triggerSelection();
+            setShowFavoritesOnly(false);
+            const next = !showCustomOnly;
+            setShowCustomOnly(next);
+            if (next && customChannels.length === 0 && !vipLoadingId && vipPortals.length > 0) {
+              const target =
+                vipPortals.find((p) => p.id === activeVipId) || vipPortals[0];
+              loadVerifiedVipPortal(target);
+            }
+          }}
+        >
+          <Radio
+            size={13}
+            color={showCustomOnly ? '#FFF' : Colors.primary}
+          />
+          <ThemeText
             style={[
-              styles.categoryPill,
-              showCustomOnly && styles.categoryPillActive,
+              styles.categoryText,
+              showCustomOnly && styles.categoryTextActive,
             ]}
-            onPress={() => {
-              triggerSelection();
-              setShowFavoritesOnly(false);
-              setShowCustomOnly((v) => !v);
-            }}
           >
-            <Radio
-              size={13}
-              color={showCustomOnly ? '#FFF' : Colors.primary}
-            />
-            <ThemeText
-              style={[
-                styles.categoryText,
-                showCustomOnly && styles.categoryTextActive,
-              ]}
-            >
-              My Playlist ({customChannels.length})
-            </ThemeText>
-          </SquashToggle>
-        )}
+            My Playlist{customChannels.length > 0 ? ` (${customChannels.length})` : vipPortals.length > 0 ? ` (${vipPortals.length})` : ''}
+          </ThemeText>
+        </SquashToggle>
 
         {LIVE_CATEGORIES.map((cat) => {
           const active =
@@ -829,8 +1285,8 @@ const LiveTvScreen = () => {
         })}
       </ScrollView>
 
-      {/* 2. Rectangular Hero Slider with Live Stream Background */}
-      {heroChannels.length > 0 && !searchQuery.trim() && (
+      {/* 2. Rectangular Hero Slider with Live Stream Background (hidden in My Playlist / Favorites / Search mode) */}
+      {heroChannels.length > 0 && !searchQuery.trim() && !showCustomOnly && !showFavoritesOnly && (
         <View style={styles.heroSection}>
           <FlatList
             ref={heroListRef}
@@ -865,64 +1321,225 @@ const LiveTvScreen = () => {
         </View>
       )}
 
-      {/* 3. Popular Streamers Icon Slider */}
-      <View style={styles.sectionBlock}>
-        <View style={styles.sectionHeaderRow}>
-          <ThemeText style={styles.sectionTitle}>Popular Streamers</ThemeText>
-          {selectedStreamer !== 'all' && (
-            <TouchableOpacity onPress={() => setSelectedStreamer('all')}>
-              <ThemeText style={styles.clearLink}>Show All</ThemeText>
-            </TouchableOpacity>
+      {/* 3. Popular Streamers Icon Slider (hidden in My Playlist / Favorites mode) */}
+      {!showCustomOnly && !showFavoritesOnly && (
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <ThemeText style={styles.sectionTitle}>Popular Streamers</ThemeText>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.streamersScroll}
+          >
+            {STREAMERS.map((brand) => (
+              <StreamerLogoCard
+                key={brand.id}
+                brand={brand}
+                active={selectedStreamer === brand.id}
+                count={sourceCounts[brand.id]}
+                onPress={() => {
+                  triggerSelection();
+                  setShowFavoritesOnly(false);
+                  setShowCustomOnly(false);
+                  setSelectedStreamer((prev) => (prev === brand.id ? 'all' : brand.id));
+                }}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* 4A. Ultra-Clean My Playlist Header: Underline Portal Tabs + Single Control Bar */}
+      {showCustomOnly ? (
+        <View style={styles.myPlaylistWrap}>
+          {/* Underline Portal Switcher Tabs */}
+          {(vipPortals.length > 0 || customSources.length > 0) && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.portalTabsRow}
+            >
+              {[
+                ...vipPortals,
+                ...customSources.filter((c) => !vipPortals.some((v) => v.id === c.id)),
+              ].map((portal) => {
+                const active = activeVipId === portal.id && customChannels.length > 0;
+                const busy = vipLoadingId === portal.id;
+                const shortLabel = portal.label.replace(/\s*\([^)]*\)\s*$/, '');
+                return (
+                  <TouchableOpacity
+                    key={portal.id}
+                    style={[styles.portalTab, active && styles.portalTabActive]}
+                    activeOpacity={0.8}
+                    onPress={() => loadVerifiedVipPortal(portal)}
+                    disabled={Boolean(vipLoadingId)}
+                  >
+                    {busy ? (
+                      <ActivityIndicator size="small" color={Colors.primary} />
+                    ) : (
+                      <ThemeText
+                        style={[
+                          styles.portalTabText,
+                          active && styles.portalTabTextActive,
+                        ]}
+                      >
+                        {shortLabel}
+                      </ThemeText>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
+
+          {/* Compact Expiry Status & Category Dropdown Bar */}
+          <View style={styles.playlistBarRow}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={styles.playlistActiveDot} />
+                <ThemeText style={styles.playlistBarCount} numberOfLines={1}>
+                  {vipLoadingId
+                    ? 'Loading portal...'
+                    : `${filteredChannels.length.toLocaleString()} channels`}
+                </ThemeText>
+              </View>
+              <ThemeText style={styles.playlistBarExpiry} numberOfLines={1}>
+                {xtreamMeta?.expDate
+                  ? `Exp ${xtreamMeta.expDate}${
+                      xtreamMeta.expTimestamp
+                        ? ` • ${formatExpiryRemaining(xtreamMeta.expTimestamp)}`
+                        : ''
+                    }`
+                  : 'Tap Categories or Search to filter'}
+              </ThemeText>
+            </View>
+
+            <View style={styles.playlistBarRight}>
+              {customGroups.length > 1 && (
+                <SquashToggle
+                  style={[
+                    styles.groupDropdownBtn,
+                    selectedCustomGroup !== 'all' && styles.groupDropdownBtnActive,
+                  ]}
+                  onPress={() => {
+                    triggerLight();
+                    setGroupSearch('');
+                    setGroupPickerOpen(true);
+                  }}
+                >
+                  <ThemeText
+                    style={styles.groupDropdownText}
+                    numberOfLines={1}
+                  >
+                    {selectedCustomGroup === 'all'
+                      ? `Categories (${customGroups.length})`
+                      : selectedCustomGroup}
+                  </ThemeText>
+                  <ChevronDown size={14} color="#FFF" />
+                </SquashToggle>
+              )}
+              <SquashToggle
+                style={styles.playlistSyncIconBtn}
+                onPress={refreshCustomSources}
+              >
+                <RefreshCw size={14} color="#60A5FA" />
+              </SquashToggle>
+            </View>
+          </View>
+        </View>
+      ) : showFavoritesOnly ? (
+        /* 4B. Dedicated Favorites Header + Category Chips (no Hero/Streamers clutter) */
+        <View style={styles.favSectionWrap}>
+          <View style={styles.favHeaderBar}>
+            <View style={styles.favTitleCluster}>
+              <View style={styles.favStarBadge}>
+                <Star size={17} color={Colors.star} fill={Colors.star} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <ThemeText style={styles.sectionTitle}>Favorite Channels</ThemeText>
+                <ThemeText style={styles.listSubtitle}>
+                  {favorites.length === 0
+                    ? 'Pin channels with ★ for instant access'
+                    : `${filteredChannels.length} of ${favorites.length} saved`}
+                </ThemeText>
+              </View>
+            </View>
+            {favorites.length > 0 && (
+              <SquashToggle style={styles.favClearPill} onPress={clearAllFavorites}>
+                <Trash2 size={13} color="#FF453A" />
+                <ThemeText style={styles.clearCustomText}>Clear</ThemeText>
+              </SquashToggle>
+            )}
+          </View>
+
+          {favoriteCategories.length > 1 && !searchQuery.trim() && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.customGroupScroll}
+            >
+              <SquashToggle
+                style={[
+                  styles.customGroupPill,
+                  selectedFavCategory === 'all' && styles.favGroupPillActive,
+                ]}
+                onPress={() => {
+                  triggerSelection();
+                  setSelectedFavCategory('all');
+                }}
+              >
+                <ThemeText
+                  style={[
+                    styles.customGroupText,
+                    selectedFavCategory === 'all' && styles.customGroupTextActive,
+                  ]}
+                >
+                  All ({favorites.length})
+                </ThemeText>
+              </SquashToggle>
+              {favoriteCategories.map((cat) => {
+                const active = selectedFavCategory === cat.name;
+                return (
+                  <SquashToggle
+                    key={cat.name}
+                    style={[styles.customGroupPill, active && styles.favGroupPillActive]}
+                    onPress={() => {
+                      triggerSelection();
+                      setSelectedFavCategory(cat.name);
+                    }}
+                  >
+                    <ThemeText
+                      style={[
+                        styles.customGroupText,
+                        active && styles.customGroupTextActive,
+                      ]}
+                    >
+                      {cat.name} ({cat.count})
+                    </ThemeText>
+                  </SquashToggle>
+                );
+              })}
+            </ScrollView>
           )}
         </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.streamersScroll}
-        >
-          {STREAMERS.map((brand) => (
-            <StreamerLogoCard
-              key={brand.id}
-              brand={brand}
-              active={selectedStreamer === brand.id}
-              count={sourceCounts[brand.id]}
-              onPress={() => {
-                triggerSelection();
-                setShowFavoritesOnly(false);
-                setShowCustomOnly(false);
-                setSelectedStreamer((prev) => (prev === brand.id ? 'all' : brand.id));
-              }}
-            />
-          ))}
-        </ScrollView>
-      </View>
-
-      {/* 4. Vertical Alphabetical Channel List Header */}
-      <View style={styles.listHeaderRow}>
-        <View>
-          <ThemeText style={styles.sectionTitle}>
-            {showFavoritesOnly
-              ? 'Favorite Channels'
-              : showCustomOnly
-              ? 'My Playlist'
-              : selectedStreamer !== 'all'
-              ? STREAMERS.find((s) => s.id === selectedStreamer)?.name || 'Channels'
-              : 'All Channels (A–Z)'}
-          </ThemeText>
-          <ThemeText style={styles.listSubtitle}>
-            {filteredChannels.length} channels available
-          </ThemeText>
+      ) : (
+        /* 4C. Standard Browse Header */
+        <View style={styles.listHeaderRow}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <ThemeText style={styles.sectionTitle}>
+              {searchQuery.trim()
+                ? 'Search Results'
+                : selectedStreamer !== 'all'
+                ? STREAMERS.find((s) => s.id === selectedStreamer)?.name || 'Channels'
+                : 'All Channels (A–Z)'}
+            </ThemeText>
+            <ThemeText style={styles.listSubtitle} numberOfLines={1}>
+              {filteredChannels.length} channels available
+            </ThemeText>
+          </View>
         </View>
-        {showCustomOnly && customChannels.length > 0 && (
-          <TouchableOpacity
-            style={styles.clearCustomBtn}
-            onPress={clearCustomChannels}
-          >
-            <Trash2 size={14} color="#FF453A" />
-            <ThemeText style={styles.clearCustomText}>Clear</ThemeText>
-          </TouchableOpacity>
-        )}
-      </View>
+      )}
     </View>
   );
 
@@ -950,6 +1567,32 @@ const LiveTvScreen = () => {
       <ActivityIndicator size="large" color={Colors.primary} />
       <ThemeText style={styles.emptyText}>Loading Live TV channels...</ThemeText>
     </View>
+  ) : showFavoritesOnly ? (
+    <View style={styles.emptyBox}>
+      <View style={styles.favEmptyCircle}>
+        <Star size={30} color={Colors.star} fill="rgba(255,214,10,0.22)" />
+      </View>
+      <ThemeText style={styles.emptyTitle}>
+        {searchQuery.trim() ? 'No matching favorites' : 'No Favorite Channels Yet'}
+      </ThemeText>
+      <ThemeText style={styles.emptyText}>
+        {searchQuery.trim()
+          ? `No saved channels match "${searchQuery.trim()}".`
+          : 'Tap the star icon on any Live TV channel to save it here for instant access.'}
+      </ThemeText>
+      {!searchQuery.trim() && (
+        <SquashToggle
+          style={styles.favBrowseBtn}
+          onPress={() => {
+            triggerLight();
+            setShowFavoritesOnly(false);
+            setSelectedFavCategory('all');
+          }}
+        >
+          <ThemeText style={styles.favBrowseBtnText}>Browse Live Channels</ThemeText>
+        </SquashToggle>
+      )}
+    </View>
   ) : (
     <View style={styles.emptyBox}>
       <Tv size={36} color="#555" />
@@ -957,9 +1600,7 @@ const LiveTvScreen = () => {
         {loadError || 'No channels found'}
       </ThemeText>
       <ThemeText style={styles.emptyText}>
-        {showFavoritesOnly
-          ? 'Tap the star icon on any channel to save it here.'
-          : selectedStreamer === 'jiotv' && !sourceCounts['jiotv']
+        {selectedStreamer === 'jiotv' && !sourceCounts['jiotv']
           ? 'JioTV playlist is currently protected/unavailable from this network. Tap + to add a working M3U link.'
           : 'Try adjusting your search or filter settings.'}
       </ThemeText>
@@ -1064,7 +1705,88 @@ const LiveTvScreen = () => {
         removeClippedSubviews={Platform.OS === 'android'}
       />
 
-      {/* Compact Floating Action Button (+) — press animation only */}
+      {/* Searchable My Playlist Category Picker Popover */}
+      {groupPickerOpen && (
+        <Pressable
+          style={styles.filterMenuBackdrop}
+          onPress={() => setGroupPickerOpen(false)}
+        >
+          <View
+            style={[styles.groupPickerSheet, { top: insets.top + 115 }]}
+            onStartShouldSetResponder={() => true}
+          >
+            <View style={styles.modalHeader}>
+              <ThemeText style={styles.filterMenuTitle}>
+                Select Category ({customGroups.length})
+              </ThemeText>
+              <TouchableOpacity onPress={() => setGroupPickerOpen(false)}>
+                <X color="#FFF" size={18} />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.groupSearchWrap}>
+              <Search size={14} color="#8E8E93" />
+              <TextInput
+                value={groupSearch}
+                onChangeText={setGroupSearch}
+                placeholder="Search category (India, Sports, UK...)"
+                placeholderTextColor="#6E6E73"
+                style={styles.groupSearchInput}
+                autoCapitalize="none"
+              />
+              {groupSearch.length > 0 && (
+                <TouchableOpacity onPress={() => setGroupSearch('')}>
+                  <X size={14} color="#8E8E93" />
+                </TouchableOpacity>
+              )}
+            </View>
+            <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
+              <TouchableOpacity
+                style={[
+                  styles.groupPickerItem,
+                  selectedCustomGroup === 'all' && styles.groupPickerItemActive,
+                ]}
+                onPress={() => {
+                  triggerSelection();
+                  setSelectedCustomGroup('all');
+                  setGroupPickerOpen(false);
+                }}
+              >
+                <ThemeText style={styles.groupPickerName}>All Channels</ThemeText>
+                <ThemeText style={styles.groupPickerCount}>{customChannels.length}</ThemeText>
+              </TouchableOpacity>
+              {customGroups
+                .filter((g) =>
+                  !groupSearch.trim() ||
+                  g.name.toLowerCase().includes(groupSearch.trim().toLowerCase())
+                )
+                .map((g) => {
+                  const active = selectedCustomGroup === g.name;
+                  return (
+                    <TouchableOpacity
+                      key={g.name}
+                      style={[
+                        styles.groupPickerItem,
+                        active && styles.groupPickerItemActive,
+                      ]}
+                      onPress={() => {
+                        triggerSelection();
+                        setSelectedCustomGroup(g.name);
+                        setGroupPickerOpen(false);
+                      }}
+                    >
+                      <ThemeText style={styles.groupPickerName} numberOfLines={1}>
+                        {g.name}
+                      </ThemeText>
+                      <ThemeText style={styles.groupPickerCount}>{g.count}</ThemeText>
+                    </TouchableOpacity>
+                  );
+                })}
+            </ScrollView>
+          </View>
+        </Pressable>
+      )}
+
+      {/* Compact Floating Action Button (+) with Active Portal Badge — press animation only */}
       <SquashToggle
         style={[
           styles.fab,
@@ -1077,6 +1799,13 @@ const LiveTvScreen = () => {
         }}
       >
         <Plus color="#FFF" size={22} strokeWidth={2.5} />
+        {(vipPortals.length > 0 || customSources.length > 0) && (
+          <View style={styles.fabCountBadge}>
+            <ThemeText style={styles.fabCountBadgeText}>
+              {new Set([...vipPortals.map((p) => p.id), ...customSources.map((s) => s.id)]).size}
+            </ThemeText>
+          </View>
+        )}
       </SquashToggle>
 
       {/* Library-style Anchored Filter Popover (no crashing Modal!) */}
@@ -1214,65 +1943,157 @@ const LiveTvScreen = () => {
             >
               <Pressable style={styles.fabPopoverInner} onPress={() => {}}>
                 <View style={styles.modalHeader}>
-                  <ThemeText style={styles.filterMenuTitle}>Add Custom Stream</ThemeText>
+                  <ThemeText style={styles.filterMenuTitle}>Portals & Custom Stream</ThemeText>
                   <TouchableOpacity onPress={closeCustomModal}>
                     <X color="#FFF" size={19} />
                   </TouchableOpacity>
                 </View>
 
                 <View style={styles.tabSwitchRow}>
-                  <TouchableOpacity
-                    style={[
-                      styles.tabSwitchBtn,
-                      customTab === 'url' && styles.tabSwitchBtnActive,
-                    ]}
-                    onPress={() => {
-                      setCustomTab('url');
-                      setCustomError('');
-                    }}
-                  >
-                    <ThemeText
+                  {(
+                    [
+                      { id: 'url', label: 'URL' },
+                      { id: 'xtream', label: 'Xtream' },
+                      { id: 'stalker', label: 'MAC' },
+                      { id: 'portals', label: 'Portals' },
+                    ] as const
+                  ).map((t) => (
+                    <TouchableOpacity
+                      key={t.id}
                       style={[
-                        styles.tabSwitchText,
-                        customTab === 'url' && styles.tabSwitchTextActive,
+                        styles.tabSwitchBtn,
+                        customTab === t.id && styles.tabSwitchBtnActive,
                       ]}
+                      onPress={() => {
+                        setCustomTab(t.id);
+                        setCustomError('');
+                      }}
                     >
-                      M3U / Stream
-                    </ThemeText>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.tabSwitchBtn,
-                      customTab === 'xtream' && styles.tabSwitchBtnActive,
-                    ]}
-                    onPress={() => {
-                      setCustomTab('xtream');
-                      setCustomError('');
-                    }}
-                  >
-                    <ThemeText
-                      style={[
-                        styles.tabSwitchText,
-                        customTab === 'xtream' && styles.tabSwitchTextActive,
-                      ]}
-                    >
-                      Xtream Codes
-                    </ThemeText>
-                  </TouchableOpacity>
+                      <ThemeText
+                        style={[
+                          styles.tabSwitchText,
+                          customTab === t.id && styles.tabSwitchTextActive,
+                        ]}
+                      >
+                        {t.label}
+                      </ThemeText>
+                    </TouchableOpacity>
+                  ))}
                 </View>
 
-                {customTab === 'url' ? (
+                {customTab === 'portals' ? (
+                  <View style={{ maxHeight: 270 }}>
+                    <ScrollView showsVerticalScrollIndicator={false}>
+                      {[
+                        ...customSources,
+                        ...vipPortals.filter((v) => !customSources.some((c) => c.id === v.id)),
+                      ].map((p) => {
+                        const expLabel =
+                          formatExpiryDateTime(p.expTimestamp) || p.expDate || 'No expiry info';
+                        const rem = p.expTimestamp ? formatExpiryRemaining(p.expTimestamp) : '';
+                        const isActive =
+                          (activeVipId === p.id && customChannels.length > 0) ||
+                          customSources.some((c) => c.id === p.id && customChannels.length > 0);
+                        return (
+                          <View key={p.id} style={styles.portalManagerCard}>
+                            <TouchableOpacity
+                              style={{ flex: 1 }}
+                              onPress={() => {
+                                closeCustomModal();
+                                setShowFavoritesOnly(false);
+                                setShowCustomOnly(true);
+                                loadVerifiedVipPortal(p);
+                              }}
+                            >
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <View style={styles.portalTypeBadge}>
+                                  <ThemeText style={styles.portalTypeBadgeText}>
+                                    {p.type.toUpperCase()}
+                                  </ThemeText>
+                                </View>
+                                <ThemeText style={styles.portalCardName} numberOfLines={1}>
+                                  {p.label}
+                                </ThemeText>
+                                {isActive && (
+                                  <ThemeText style={styles.portalActiveDotText}>ACTIVE</ThemeText>
+                                )}
+                              </View>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 }}>
+                                <Clock size={11} color="#9CA3AF" />
+                                <ThemeText style={styles.portalCardExp} numberOfLines={1}>
+                                  Exp: {expLabel}
+                                  {rem ? ` (${rem})` : ''}
+                                </ThemeText>
+                              </View>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.portalDeleteBtn}
+                              onPress={() => removeCustomSource(p)}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <Trash2 size={15} color="#FF453A" />
+                            </TouchableOpacity>
+                          </View>
+                        );
+                      })}
+                      {customSources.length === 0 && vipPortals.length === 0 && (
+                        <ThemeText style={styles.inputLabel}>
+                          No active portals. Add one in URL, Xtream, or MAC tab.
+                        </ThemeText>
+                      )}
+                    </ScrollView>
+                    <TouchableOpacity
+                      style={[styles.modalPrimaryBtn, { marginTop: 10, flex: 0 }]}
+                      onPress={() => refreshCustomSources()}
+                      disabled={refreshing}
+                    >
+                      <ShieldCheck color="#FFF" size={15} />
+                      <ThemeText style={styles.modalPrimaryText}>
+                        Prune Expired & Sync
+                      </ThemeText>
+                    </TouchableOpacity>
+                  </View>
+                ) : customTab === 'url' ? (
                   <View style={styles.inputGroup}>
                     <ThemeText style={styles.inputLabel}>
-                      Playlist (.m3u / JSON) or Direct (.m3u8 / .mpd)
+                      M3U / get.php URL or Direct (.m3u8 / .mpd / .ts)
                     </ThemeText>
                     <TextInput
                       value={customUrl}
                       onChangeText={setCustomUrl}
-                      placeholder="https://example.com/playlist.m3u"
+                      placeholder="http://host:port/get.php?username=...&type=m3u_plus"
                       placeholderTextColor="#6E6E73"
                       style={styles.modalInput}
                       autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                  </View>
+                ) : customTab === 'stalker' ? (
+                  <View style={styles.inputGroup}>
+                    <TextInput
+                      value={portalUrl}
+                      onChangeText={(val) => {
+                        setPortalUrl(val);
+                        const parsed = extractStalkerFromText(val);
+                        if (parsed.mac && !portalMac) setPortalMac(parsed.mac);
+                      }}
+                      placeholder="Portal URL (http://host/c)"
+                      placeholderTextColor="#6E6E73"
+                      style={styles.modalInput}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                    <TextInput
+                      value={portalMac}
+                      onChangeText={(val) => {
+                        const parsed = extractStalkerFromText(val);
+                        if (parsed.portalUrl && !portalUrl) setPortalUrl(parsed.portalUrl);
+                        setPortalMac(parsed.mac || val);
+                      }}
+                      placeholder="MAC Address (00:1A:79:XX:XX:XX)"
+                      placeholderTextColor="#6E6E73"
+                      style={styles.modalInput}
+                      autoCapitalize="characters"
                       autoCorrect={false}
                     />
                   </View>
@@ -1280,7 +2101,14 @@ const LiveTvScreen = () => {
                   <View style={styles.inputGroup}>
                     <TextInput
                       value={xtreamHost}
-                      onChangeText={setXtreamHost}
+                      onChangeText={(val) => {
+                        setXtreamHost(val);
+                        const parsed = extractXtreamFromUrl(val);
+                        if (parsed) {
+                          if (!xtreamUser) setXtreamUser(parsed.username);
+                          if (!xtreamPass) setXtreamPass(parsed.password);
+                        }
+                      }}
                       placeholder="Server URL (http://host:port)"
                       placeholderTextColor="#6E6E73"
                       style={styles.modalInput}
@@ -1296,15 +2124,28 @@ const LiveTvScreen = () => {
                       autoCapitalize="none"
                       autoCorrect={false}
                     />
-                    <TextInput
-                      value={xtreamPass}
-                      onChangeText={setXtreamPass}
-                      placeholder="Password"
-                      placeholderTextColor="#6E6E73"
-                      style={styles.modalInput}
-                      autoCapitalize="none"
-                      secureTextEntry
-                    />
+                    <View style={styles.passwordWrap}>
+                      <TextInput
+                        value={xtreamPass}
+                        onChangeText={setXtreamPass}
+                        placeholder="Password"
+                        placeholderTextColor="#6E6E73"
+                        style={styles.passwordInput}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        secureTextEntry={!showXtreamPass}
+                      />
+                      <TouchableOpacity
+                        onPress={() => setShowXtreamPass((v) => !v)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        {showXtreamPass ? (
+                          <EyeOff color="#AEAEB2" size={18} />
+                        ) : (
+                          <Eye color="#AEAEB2" size={18} />
+                        )}
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 )}
 
@@ -1312,23 +2153,25 @@ const LiveTvScreen = () => {
                   <ThemeText style={styles.customErrorText}>{customError}</ThemeText>
                 )}
 
-                <TouchableOpacity
-                  style={[styles.modalPrimaryBtn, { marginTop: 12, flex: 0 }]}
-                  onPress={handleLoadCustom}
-                  disabled={customLoading}
-                  activeOpacity={0.82}
-                >
-                  {customLoading ? (
-                    <ActivityIndicator size="small" color="#FFF" />
-                  ) : (
-                    <>
-                      <Play color="#FFF" size={14} fill="#FFF" />
-                      <ThemeText style={styles.modalPrimaryText}>
-                        Load & Stream
-                      </ThemeText>
-                    </>
-                  )}
-                </TouchableOpacity>
+                {customTab !== 'portals' && (
+                  <TouchableOpacity
+                    style={[styles.modalPrimaryBtn, { marginTop: 12, flex: 0 }]}
+                    onPress={handleLoadCustom}
+                    disabled={customLoading}
+                    activeOpacity={0.82}
+                  >
+                    {customLoading ? (
+                      <ActivityIndicator size="small" color="#FFF" />
+                    ) : (
+                      <>
+                        <Play color="#FFF" size={14} fill="#FFF" />
+                        <ThemeText style={styles.modalPrimaryText}>
+                          Load & Stream
+                        </ThemeText>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
               </Pressable>
             </View>
           </Pressable>
@@ -1842,12 +2685,12 @@ const styles = StyleSheet.create({
   },
   fabPopoverSheet: {
     position: 'absolute',
-    right: 16,
-    width: Math.min(width - 32, 310),
+    right: 14,
+    width: Math.min(width - 28, 336),
     borderRadius: 22,
-    backgroundColor: 'rgba(18, 20, 26, 0.97)',
+    backgroundColor: 'rgba(18, 20, 26, 0.96)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
+    borderColor: 'rgba(255,255,255,0.22)',
     padding: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 12 },
@@ -1997,6 +2840,578 @@ const styles = StyleSheet.create({
     color: '#FF453A',
     fontSize: 12,
     marginTop: 8,
+  },
+  passwordWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#232327',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 46,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  passwordInput: {
+    flex: 1,
+    color: '#FFF',
+    fontSize: 14,
+    paddingVertical: 0,
+  },
+  refreshCustomBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,122,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(0,122,255,0.35)',
+  },
+  refreshCustomText: {
+    color: Colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  customGroupScroll: {
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    gap: 8,
+    alignItems: 'center',
+  },
+  customGroupPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  customGroupPillActive: {
+    backgroundColor: 'rgba(0,122,255,0.72)',
+    borderColor: 'rgba(130,195,255,0.65)',
+  },
+  customGroupText: {
+    color: '#D1D1D6',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  customGroupTextActive: {
+    color: '#FFF',
+    fontWeight: '700',
+  },
+  vipPortalPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  vipPortalPillActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.24)',
+    borderColor: 'rgba(52, 211, 153, 0.72)',
+  },
+  vipPillDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.35)',
+  },
+  vipPillDotActive: {
+    backgroundColor: '#34D399',
+  },
+  vipPortalText: {
+    color: '#E5E7EB',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  vipPortalTextActive: {
+    color: '#6EE7B7',
+    fontWeight: '800',
+  },
+  vipPortalExpSub: {
+    color: '#9CA3AF',
+    fontSize: 10,
+    marginTop: 2,
+  },
+  fabCountBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#10B981',
+    borderWidth: 1.5,
+    borderColor: '#000',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  fabCountBadgeText: {
+    color: '#FFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  portalManagerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: '#232328',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    marginBottom: 8,
+  },
+  portalTypeBadge: {
+    backgroundColor: 'rgba(0,122,255,0.22)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  portalTypeBadgeText: {
+    color: '#60A5FA',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  portalCardName: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  portalActiveDotText: {
+    color: '#34D399',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  portalCardExp: {
+    color: '#9CA3AF',
+    fontSize: 11,
+    flexShrink: 1,
+  },
+  portalDeleteBtn: {
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,69,58,0.14)',
+  },
+  myPlaylistWrap: {
+    paddingTop: 4,
+    paddingBottom: 4,
+  },
+  playlistGlassCard: {
+    marginHorizontal: 16,
+    marginBottom: 14,
+    borderRadius: 22,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.4,
+    shadowRadius: 18,
+    elevation: 10,
+  },
+  playlistCardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 12,
+  },
+  playlistStatusCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  playlistActiveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#34D399',
+    shadowColor: '#34D399',
+    shadowOpacity: 0.9,
+    shadowRadius: 6,
+  },
+  playlistCardTitle: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  playlistTypePill: {
+    backgroundColor: 'rgba(59,130,246,0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(96,165,250,0.45)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  playlistTypePillText: {
+    color: '#93C5FD',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  playlistActionBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  playlistGlassIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playlistGlassDangerBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,69,58,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,69,58,0.38)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playlistStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.34)',
+    borderRadius: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  playlistStatCell: {
+    flex: 1,
+    alignItems: 'flex-start',
+  },
+  playlistStatDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    marginHorizontal: 10,
+  },
+  playlistStatLabel: {
+    color: '#9CA3AF',
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  playlistStatValue: {
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  playlistStatValueSmall: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  playlistCountdownText: {
+    color: '#34D399',
+    fontSize: 10,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  playlistSubSection: {
+    marginBottom: 8,
+  },
+  playlistSubHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    marginBottom: 8,
+  },
+  playlistSubTitle: {
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 12,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  vipPortalCard: {
+    minWidth: 162,
+    maxWidth: 205,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  vipPortalCardActive: {
+    backgroundColor: 'rgba(16,185,129,0.16)',
+    borderColor: 'rgba(52,211,153,0.72)',
+  },
+  vipCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 5,
+  },
+  vipCardTypeChip: {
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+  },
+  vipCardTypeChipActive: {
+    backgroundColor: 'rgba(16,185,129,0.3)',
+  },
+  vipCardTypeText: {
+    color: '#E5E7EB',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  vipActivePulse: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#34D399',
+  },
+  vipCardBusyWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+  },
+  vipCardBusyText: {
+    color: '#D1D5DB',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  portalTabsRow: {
+    paddingHorizontal: 18,
+    gap: 20,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.12)',
+    marginBottom: 10,
+  },
+  portalTab: {
+    paddingVertical: 10,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  portalTabActive: {
+    borderBottomColor: Colors.primary,
+  },
+  portalTabText: {
+    color: '#8E8E93',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  portalTabTextActive: {
+    color: '#FFF',
+    fontWeight: '800',
+  },
+  playlistBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.1)',
+  },
+  playlistBarCount: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  playlistBarExpiry: {
+    color: '#8E8E93',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  playlistBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  groupDropdownBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: 165,
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+  },
+  groupDropdownBtnActive: {
+    backgroundColor: 'rgba(0,122,255,0.72)',
+    borderColor: 'rgba(130,195,255,0.65)',
+  },
+  groupDropdownText: {
+    color: '#FFF',
+    fontSize: 12,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  playlistSyncIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  groupPickerSheet: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    borderRadius: 22,
+    backgroundColor: 'rgba(18,20,26,0.97)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    padding: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.65,
+    shadowRadius: 20,
+    elevation: 22,
+  },
+  groupSearchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#232327',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 40,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  groupSearchInput: {
+    flex: 1,
+    color: '#FFF',
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  groupPickerItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 8,
+  },
+  groupPickerItemActive: {
+    backgroundColor: 'rgba(0,122,255,0.24)',
+  },
+  groupPickerName: {
+    color: '#FFF',
+    fontSize: 14,
+    fontWeight: '600',
+    flex: 1,
+    paddingRight: 8,
+  },
+  groupPickerCount: {
+    color: '#8E8E93',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  favSectionWrap: {
+    paddingTop: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.1)',
+  },
+  favHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+  },
+  favTitleCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+    paddingRight: 10,
+  },
+  favStarBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,214,10,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,214,10,0.38)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  favClearPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    height: 32,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,69,58,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,69,58,0.35)',
+  },
+  favGroupPillActive: {
+    backgroundColor: 'rgba(255,214,10,0.22)',
+    borderColor: 'rgba(255,214,10,0.6)',
+  },
+  favEmptyCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: 'rgba(255,214,10,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,214,10,0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  favBrowseBtn: {
+    marginTop: 8,
+    paddingHorizontal: 22,
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.26)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  favBrowseBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  logoFrame: {
+    padding: 2,
+    borderRadius: 14,
+    backgroundColor: '#14161C',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
 

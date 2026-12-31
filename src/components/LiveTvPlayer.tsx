@@ -61,6 +61,24 @@ function detectFormat(src: string, isMpd?: boolean): 'mpd' | 'hls' | 'direct' {
   return 'direct';
 }
 
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let out = '';
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const b1 = bytes[i];
+    const b2 = i + 1 < len ? bytes[i + 1] : 0;
+    const b3 = i + 2 < len ? bytes[i + 2] : 0;
+    out += B64_CHARS[b1 >> 2];
+    out += B64_CHARS[((b1 & 3) << 4) | (b2 >> 4)];
+    out += i + 1 < len ? B64_CHARS[((b2 & 15) << 2) | (b3 >> 6)] : '=';
+    out += i + 2 < len ? B64_CHARS[b3 & 63] : '=';
+  }
+  return out;
+}
+
 function buildShakaHtml(
   src: string,
   clearKeys: Record<string, string>,
@@ -81,12 +99,11 @@ function buildShakaHtml(
     html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
     video { width: 100%; height: 100%; object-fit: contain; background: #000; }
   </style>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.11/shaka-player.compiled.js"></script>
 </head>
 <body>
   <video id="video" ${muted ? 'muted' : ''} autoplay playsinline ${showControls ? 'controls' : ''}></video>
   <script>
-    (async function () {
+    (function () {
       const video = document.getElementById('video');
       const notify = (payload) => {
         try {
@@ -98,71 +115,176 @@ function buildShakaHtml(
           }
         } catch (e) {}
       };
-      try {
-        shaka.polyfill.installAll();
-        if (!shaka.Player.isBrowserSupported()) {
-          notify({ type: 'error', message: 'DASH playback not supported on this WebView' });
-          return;
-        }
-        const player = new shaka.Player();
-        await player.attach(video);
 
-        const clearKeys = ${safeKeys};
-        const reqHeaders = ${safeHeaders};
-
-        const config = {
-          streaming: {
-            lowLatencyMode: false,
-            bufferingGoal: 20,
-            rebufferingGoal: 2,
-            alwaysStreamText: false,
-            retryParameters: { maxAttempts: 4, baseDelay: 600, backoffFactor: 1.8 }
-          },
-          manifest: {
-            retryParameters: { maxAttempts: 3, baseDelay: 500, backoffFactor: 1.5 }
+      // React Native native fetch() bridge to avoid WebView Origin: https://localhost 403 WAF blocks
+      const pending = {};
+      let nextReqId = 1;
+      window.__rnNetRes = function (payload) {
+        try {
+          const [id, status, ok, finalUrl, contentType, b64, errMsg] = payload;
+          const entry = pending[id];
+          if (!entry) return;
+          delete pending[id];
+          if (errMsg) {
+            entry.reject(new Error(errMsg));
+            return;
           }
-        };
-        if (clearKeys) {
-          config.drm = { clearKeys };
-        }
-        player.configure(config);
-
-        // Attach custom auth cookie / headers (e.g., JioTV __hdnea__ token)
-        const net = player.getNetworkingEngine();
-        if (net && reqHeaders && Object.keys(reqHeaders).length > 0) {
-          net.registerRequestFilter(function (type, request) {
-            for (const [k, v] of Object.entries(reqHeaders)) {
-              const lower = k.toLowerCase();
-              // Skip forbidden browser headers cleanly; native WebView proxy headers still work
-              if (lower === 'cookie' || lower === 'user-agent') {
-                try {
-                  if (lower === 'cookie') {
-                    // Append token as query param fallback when needed for JioTV CDN
-                    const m = String(v).match(/__hdnea__=([^;]+)/);
-                    if (m && request.uris && request.uris[0] && !request.uris[0].includes('__hdnea__=')) {
-                      const sep = request.uris[0].includes('?') ? '&' : '?';
-                      request.uris[0] = request.uris[0] + sep + '__hdnea__=' + m[1];
-                    }
-                  }
-                } catch (e) {}
-                continue;
-              }
-              request.headers[k] = v;
-            }
+          const bin = atob(b64 || '');
+          const u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          entry.resolve({
+            status,
+            ok,
+            uri: finalUrl,
+            headers: { 'content-type': contentType || '' },
+            data: u8.buffer,
           });
+        } catch (err) {
+          // ignore
         }
+      };
 
-        player.addEventListener('error', function (event) {
-          const code = event && event.detail ? event.detail.code : 'unknown';
-          notify({ type: 'error', message: 'Shaka error ' + code });
+      function loadScript(url) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = url;
+          s.onload = resolve;
+          s.onerror = reject;
+          document.head.appendChild(s);
         });
-
-        await player.load(${safeSrc});
-        video.play().catch(function () {});
-        notify({ type: 'ready' });
-      } catch (e) {
-        notify({ type: 'error', message: String((e && e.message) || e) });
       }
+
+      async function boot() {
+        try {
+          if (!window.shaka) {
+            try {
+              await loadScript('https://cdn.jsdelivr.net/npm/shaka-player@4.7.11/dist/shaka-player.compiled.js');
+            } catch (e1) {
+              await loadScript('https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.11/shaka-player.compiled.js');
+            }
+          }
+          shaka.polyfill.installAll();
+          if (!shaka.Player.isBrowserSupported()) {
+            notify({ type: 'error', message: 'DASH playback not supported on this WebView' });
+            return;
+          }
+
+          const clearKeys = ${safeKeys};
+          const reqHeaders = ${safeHeaders};
+          const appendToken = (url) => {
+            try {
+              const ck = reqHeaders.Cookie || reqHeaders.cookie || '';
+              const m = String(ck).match(/__hdnea__=([^;]+)/);
+              if (m && url && !url.includes('__hdnea__=')) {
+                const sep = url.includes('?') ? '&' : '?';
+                return url + sep + '__hdnea__=' + m[1];
+              }
+            } catch (e) {}
+            return url;
+          };
+
+          // Bridge http/https via React Native native fetch() when running inside native WebView
+          if (window.ReactNativeWebView && shaka.net && shaka.net.NetworkingEngine) {
+            const rnScheme = function (uri, request, requestType) {
+              const finalUrl = appendToken(uri);
+              const t0 = Date.now();
+              const headers = Object.assign({}, reqHeaders || {}, request.headers || {});
+              const p = new Promise(function (resolve, reject) {
+                const id = nextReqId++;
+                pending[id] = {
+                  resolve: function (res) {
+                    if (!res.ok) {
+                      reject(new shaka.util.Error(
+                        shaka.util.Error.Severity.RECOVERABLE,
+                        shaka.util.Error.Category.NETWORK,
+                        shaka.util.Error.Code.BAD_HTTP_STATUS,
+                        finalUrl,
+                        res.status,
+                        '',
+                        res.headers,
+                        requestType
+                      ));
+                      return;
+                    }
+                    resolve({
+                      uri: res.uri || finalUrl,
+                      originalUri: uri,
+                      data: res.data,
+                      headers: res.headers,
+                      timeMs: Date.now() - t0,
+                    });
+                  },
+                  reject: function (err) {
+                    reject(new shaka.util.Error(
+                      shaka.util.Error.Severity.RECOVERABLE,
+                      shaka.util.Error.Category.NETWORK,
+                      shaka.util.Error.Code.HTTP_ERROR,
+                      finalUrl,
+                      err && err.message ? err.message : 'Network error'
+                    ));
+                  },
+                };
+                notify({ type: 'net_req', id, url: finalUrl, headers });
+              });
+              return new shaka.util.AbortableOperation(p, function () {
+                return Promise.resolve();
+              });
+            };
+            const appPriority = (shaka.net.NetworkingEngine.PluginPriority && shaka.net.NetworkingEngine.PluginPriority.APPLICATION) || 4;
+            shaka.net.NetworkingEngine.registerScheme('https', rnScheme, appPriority);
+            shaka.net.NetworkingEngine.registerScheme('http', rnScheme, appPriority);
+          }
+
+          const player = new shaka.Player();
+          await player.attach(video);
+
+          const config = {
+            streaming: {
+              lowLatencyMode: false,
+              bufferingGoal: 16,
+              rebufferingGoal: 2,
+              alwaysStreamText: false,
+              retryParameters: { maxAttempts: 3, baseDelay: 500, backoffFactor: 1.6 }
+            },
+            manifest: {
+              retryParameters: { maxAttempts: 3, baseDelay: 400, backoffFactor: 1.5 }
+            }
+          };
+          if (clearKeys) {
+            config.drm = { clearKeys };
+          }
+          player.configure(config);
+
+          const net = player.getNetworkingEngine();
+          if (net && reqHeaders && Object.keys(reqHeaders).length > 0 && !window.ReactNativeWebView) {
+            net.registerRequestFilter(function (type, request) {
+              for (const [k, v] of Object.entries(reqHeaders)) {
+                const lower = k.toLowerCase();
+                if (lower === 'cookie' || lower === 'user-agent' || lower === 'referer' || lower === 'origin') {
+                  if (lower === 'cookie' && request.uris && request.uris[0]) {
+                    request.uris[0] = appendToken(request.uris[0]);
+                  }
+                  continue;
+                }
+                request.headers[k] = v;
+              }
+            });
+          }
+
+          player.addEventListener('error', function (event) {
+            const code = event && event.detail ? event.detail.code : 'unknown';
+            notify({ type: 'error', message: 'Shaka error ' + code });
+          });
+
+          await player.load(appendToken(${safeSrc}));
+          video.play().catch(function () {});
+          notify({ type: 'ready' });
+        } catch (e) {
+          notify({ type: 'error', message: String((e && e.message) || e) });
+        }
+      }
+
+      boot();
     })();
   </script>
 </body>
@@ -173,10 +295,12 @@ function buildHlsJsHtml(
   src: string,
   headers: Record<string, string>,
   muted = false,
-  showControls = true
+  showControls = true,
+  hasBackup = false
 ): string {
   const safeSrc = JSON.stringify(src);
   const safeHeaders = JSON.stringify(headers || {});
+  const maxRetries = hasBackup ? 0 : 2;
 
   return `<!DOCTYPE html>
 <html>
@@ -187,7 +311,7 @@ function buildHlsJsHtml(
     html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
     video { width: 100%; height: 100%; object-fit: contain; background: #000; }
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js';document.head.appendChild(s);"></script>
 </head>
 <body>
   <video id="video" ${muted ? 'muted' : ''} autoplay playsinline ${showControls ? 'controls' : ''}></video>
@@ -229,9 +353,9 @@ function buildHlsJsHtml(
           liveSyncDurationCount: 3,
           liveMaxLatencyDurationCount: 10,
           liveDurationInfinity: true,
-          manifestLoadingMaxRetry: 4,
-          levelLoadingMaxRetry: 4,
-          fragLoadingMaxRetry: 4,
+          manifestLoadingMaxRetry: ${maxRetries},
+          levelLoadingMaxRetry: ${maxRetries},
+          fragLoadingMaxRetry: ${hasBackup ? 1 : 3},
           xhrSetup: function (xhr, url) {
             const nextUrl = appendCookieToken(url);
             if (nextUrl !== url) {
@@ -239,7 +363,7 @@ function buildHlsJsHtml(
             }
             for (const [k, v] of Object.entries(reqHeaders)) {
               const lower = k.toLowerCase();
-              if (lower === 'cookie' || lower === 'user-agent') continue;
+              if (lower === 'cookie' || lower === 'user-agent' || lower === 'referer' || lower === 'origin') continue;
               try { xhr.setRequestHeader(k, v); } catch (e) {}
             }
           }
@@ -252,12 +376,15 @@ function buildHlsJsHtml(
         });
         let netRetries = 0;
         let mediaRetries = 0;
+        const maxErrRetries = ${maxRetries};
         hls.on(Hls.Events.ERROR, function (event, data) {
           if (data && data.fatal) {
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 2) {
+            const code = data.response && data.response.code;
+            const isDeadHttp = code === 400 || code === 401 || code === 403 || code === 404 || code === 410 || code === 451;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !isDeadHttp && netRetries < maxErrRetries) {
               netRetries++;
-              setTimeout(() => hls.startLoad(), 900 * netRetries);
-            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+              setTimeout(() => hls.startLoad(), 700 * netRetries);
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < maxErrRetries) {
               mediaRetries++;
               hls.recoverMediaError();
             } else {
@@ -408,9 +535,9 @@ const NativeStreamPlayer: React.FC<LiveTvPlayerProps> = ({
         setStatus('error');
         onErrorRef.current?.('Stream timed out');
       }
-    }, 12000);
+    }, hasBackup ? 8000 : 12000);
     return () => clearTimeout(safetyTimer);
-  }, [src, muted, player]);
+  }, [src, muted, player, hasBackup]);
 
   useEffect(() => {
     const sub = player.addListener('statusChange', (payload: any) => {
@@ -490,19 +617,36 @@ const NativeStreamPlayer: React.FC<LiveTvPlayerProps> = ({
   );
 };
 
+function isDeadNetworkError(err?: string): boolean {
+  if (!err) return false;
+  return /400|401|403|404|410|451|502|503|504|UnknownHost|ENOTFOUND|ECONNREFUSED|timed out|Unable to connect/i.test(
+    err
+  );
+}
+
 const WebEnginePlayer: React.FC<{
   html: string;
   userAgent?: string;
   badgeLabel: string;
   showLiveBadge?: boolean;
+  timeoutMs?: number;
   onError?: (err?: string) => void;
   onReady?: () => void;
-}> = ({ html, userAgent, badgeLabel, showLiveBadge = true, onError, onReady }) => {
+}> = ({ html, badgeLabel, showLiveBadge = true, timeoutMs = 18000, onError, onReady }) => {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const statusRef = useRef<'loading' | 'ready' | 'error'>('loading');
   statusRef.current = status;
+  const webViewRef = useRef<any>(null);
+  const mountedRef = useRef(true);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setStatus('loading');
@@ -513,9 +657,46 @@ const WebEnginePlayer: React.FC<{
         setStatus('error');
         onErrorRef.current?.('Stream timed out');
       }
-    }, 12000);
+    }, timeoutMs);
     return () => clearTimeout(safetyTimer);
-  }, [html]);
+  }, [html, timeoutMs]);
+
+  const handleBridgeRequest = async (id: number, url: string, hdrs?: Record<string, string>) => {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 15000);
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: hdrs && Object.keys(hdrs).length > 0 ? hdrs : undefined,
+      });
+      clearTimeout(t);
+      const buf = await res.arrayBuffer();
+      const b64 = arrayBufferToBase64(buf);
+      if (!mountedRef.current || !webViewRef.current) return;
+      const payload = JSON.stringify([
+        id,
+        res.status,
+        res.ok,
+        res.url || url,
+        res.headers.get('content-type') || '',
+        b64,
+        null,
+      ]);
+      webViewRef.current.injectJavaScript(`window.__rnNetRes&&window.__rnNetRes(${payload});true;`);
+    } catch (err: any) {
+      if (!mountedRef.current || !webViewRef.current) return;
+      const payload = JSON.stringify([
+        id,
+        0,
+        false,
+        url,
+        '',
+        '',
+        err?.message || 'Bridge fetch error',
+      ]);
+      webViewRef.current.injectJavaScript(`window.__rnNetRes&&window.__rnNetRes(${payload});true;`);
+    }
+  };
 
   if (Platform.OS === 'web') {
     return (
@@ -539,9 +720,9 @@ const WebEnginePlayer: React.FC<{
   return (
     <View style={styles.container}>
       <WebView
+        ref={webViewRef}
         source={{ html, baseUrl: 'https://localhost' }}
         style={styles.video}
-        userAgent={userAgent}
         javaScriptEnabled
         domStorageEnabled
         allowsInlineMediaPlayback
@@ -552,7 +733,9 @@ const WebEnginePlayer: React.FC<{
         onMessage={(e) => {
           try {
             const msg = JSON.parse(e.nativeEvent.data);
-            if (msg.type === 'ready') {
+            if (msg.type === 'net_req' && typeof msg.id === 'number' && msg.url) {
+              handleBridgeRequest(msg.id, msg.url, msg.headers);
+            } else if (msg.type === 'ready') {
               setStatus('ready');
               onReady?.();
             } else if (msg.type === 'error') {
@@ -632,6 +815,7 @@ export const LiveTvPlayer: React.FC<LiveTvPlayerProps> = (props) => {
         userAgent={mergedHeaders['User-Agent']}
         badgeLabel={badgeLabel}
         showLiveBadge={showLiveBadge}
+        timeoutMs={props.hasBackup ? 13000 : 20000}
         onError={onError}
         onReady={onReady}
       />
@@ -643,26 +827,32 @@ export const LiveTvPlayer: React.FC<LiveTvPlayerProps> = (props) => {
     engine === 'hlsjs' ||
     (engine === 'auto' && (autoFallbackToHlsJs || (Platform.OS === 'web' && format === 'hls')))
   ) {
-    const hlsHtml = buildHlsJsHtml(effectiveSrc, mergedHeaders, muted, showControls);
+    const hlsHtml = buildHlsJsHtml(effectiveSrc, mergedHeaders, muted, showControls, Boolean(props.hasBackup));
     return (
       <WebEnginePlayer
         html={hlsHtml}
         userAgent={mergedHeaders['User-Agent']}
         badgeLabel="LIVE • HLS.JS"
         showLiveBadge={showLiveBadge}
+        timeoutMs={props.hasBackup ? 9000 : 16000}
         onError={onError}
         onReady={onReady}
       />
     );
   }
 
-  // Native expo-video player with automatic fallback to HLS.js for HLS/non-standard streams
+  // Native expo-video player with fast-fail to backup URLs on dead HTTP/DNS errors,
+  // or automatic fallback to HLS.js for codec/container issues
   return (
     <NativeStreamPlayer
       {...props}
       src={effectiveSrc}
       headers={mergedHeaders}
       onError={(err) => {
+        if (props.hasBackup && isDeadNetworkError(err)) {
+          onError?.(err);
+          return;
+        }
         if (engine === 'auto' && !autoFallbackToHlsJs && format !== 'mpd') {
           setAutoFallbackToHlsJs(true);
           return;

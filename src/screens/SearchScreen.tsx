@@ -31,6 +31,7 @@ import { useSearch, useHomeData } from '../hooks/useTMDB';
 import { posterUrl, releaseYear, formatRating, avatarUrl, findByImdbId } from '../services/tmdb';
 import { hdplayItemToNavMovie, HDPlay4uItem } from '../services/hdplay4u';
 import { fetchOMDbByImdbId } from '../services/omdb';
+import { searchAnime, AnimeCatalogItem } from '../services/anime';
 import { MovieRowSkeleton } from '../components/Skeleton';
 import { useLanguage } from '../context/LanguageContext';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -69,16 +70,46 @@ const SearchScreen = () => {
   const [query, setQuery] = useState('');
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [imdbLookupMovie, setImdbLookupMovie] = useState<any | null>(null);
+  const [animeResults, setAnimeResults] = useState<AnimeCatalogItem[]>([]);
+  const [animeLoading, setAnimeLoading] = useState(false);
+  const [searchTab, setSearchTab] = useState<'movies' | 'tv' | 'anime'>('movies');
   const insets = useSafeAreaInsets();
   const { data: searchData, hdplayData, loading: searchLoading } = useSearch(query);
   const { trending, hdplayFilters } = useHomeData();
 
   const results = searchData?.results ?? [];
-  const hdResults: HDPlay4uItem[] = (hdplayData?.results ?? []).filter(
-    (item) => item.type !== 'series' && !item.link?.includes('/series/')
-  );
-  const movieResults = results.filter((item: any) => item.media_type !== 'person');
+  // Include BOTH Movies and TV Series in Now Streaming results
+  const hdResults: HDPlay4uItem[] = hdplayData?.results ?? [];
+  const movieResults = results.filter((item: any) => item.media_type === 'movie');
+  const tvResults = results.filter((item: any) => item.media_type === 'tv');
   const actorResults = results.filter((item: any) => item.media_type === 'person');
+
+  useEffect(() => {
+    const clean = query.trim();
+    if (clean.length < 2) {
+      setAnimeResults([]);
+      setAnimeLoading(false);
+      return;
+    }
+    let active = true;
+    setAnimeLoading(true);
+    const timer = setTimeout(() => {
+      searchAnime(clean, 10)
+        .then((hits) => {
+          if (active) setAnimeResults(hits);
+        })
+        .catch(() => {
+          if (active) setAnimeResults([]);
+        })
+        .finally(() => {
+          if (active) setAnimeLoading(false);
+        });
+    }, 320);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
 
   useEffect(() => {
     const clean = query.trim();
@@ -91,13 +122,23 @@ const SearchScreen = () => {
       ([tmdbHit, omdbHit]) => {
         if (!active) return;
         const m = tmdbHit?.movie_results?.[0];
+        const tv = tmdbHit?.tv_results?.[0];
         if (m) {
           setImdbLookupMovie({
             ...m,
             imdbId: clean,
             mediaType: 'movie',
+            media_type: 'movie',
           });
-        } else if (omdbHit && omdbHit.Type !== 'series') {
+        } else if (tv) {
+          setImdbLookupMovie({
+            ...tv,
+            imdbId: clean,
+            mediaType: 'tv',
+            media_type: 'tv',
+          });
+        } else if (omdbHit) {
+          const isTv = omdbHit.Type === 'series';
           setImdbLookupMovie({
             id: 0,
             title: omdbHit.Title,
@@ -106,7 +147,8 @@ const SearchScreen = () => {
             posterPath: omdbHit.Poster !== 'N/A' ? omdbHit.Poster : null,
             synopsis: omdbHit.Plot,
             imdbId: omdbHit.imdbID,
-            mediaType: 'movie',
+            mediaType: isTv ? 'tv' : 'movie',
+            media_type: isTv ? 'tv' : 'movie',
           });
         }
       }
@@ -119,8 +161,10 @@ const SearchScreen = () => {
   const noResults =
     query.trim().length > 0 &&
     !searchLoading &&
+    !animeLoading &&
     results.length === 0 &&
     hdResults.length === 0 &&
+    animeResults.length === 0 &&
     !imdbLookupMovie;
 
   const loadHistory = useCallback(async () => {
@@ -192,6 +236,13 @@ const SearchScreen = () => {
     }
 
     addToHistory(item.title || item.name);
+    const resolvedMediaType =
+      item.media_type === 'anime' || item.mediaType === 'anime'
+        ? 'anime'
+        : item.media_type === 'tv' || item.mediaType === 'tv'
+        ? 'tv'
+        : 'movie';
+    const isAnimeMovie = resolvedMediaType === 'anime' && item.format === 'MOVIE';
     navigation.navigate('MovieDetail', {
       movie: {
         id: item.id,
@@ -201,12 +252,28 @@ const SearchScreen = () => {
           : (item.year || 'N/A'),
         duration: 'N/A',
         rating: item.rating || formatRating(item.vote_average || 0),
-        genre: 'Movie',
-        mediaType: 'movie',
+        genre:
+          isAnimeMovie
+            ? 'Anime Movie'
+            : resolvedMediaType === 'anime'
+            ? 'Anime'
+            : resolvedMediaType === 'tv'
+            ? 'TV Series'
+            : 'Movie',
+        mediaType: resolvedMediaType,
+        media_type: resolvedMediaType,
         imdbId: item.imdbId,
         synopsis: item.overview || item.synopsis,
-        posterPath: item.poster_path ?? item.posterPath,
-        backdropPath: item.backdrop_path ?? item.posterPath,
+        posterPath: item.poster_path ?? item.posterPath ?? null,
+        backdropPath: item.backdrop_path ?? item.poster_path ?? item.posterPath ?? null,
+        release_date: item.release_date,
+        first_air_date: item.first_air_date,
+        isAniListOnly: Boolean(item.isAniListOnly),
+        isAnimeMovie,
+        format: item.format ?? null,
+        episodes: item.episodes ?? null,
+        anilistId: item.anilistId ?? null,
+        malId: item.malId ?? null,
       },
     });
   };
@@ -214,8 +281,14 @@ const SearchScreen = () => {
   const navigateToHDPlayItem = (item: HDPlay4uItem) => {
     triggerLight();
     addToHistory(item.title);
+    const navMovie = hdplayItemToNavMovie(item);
+    const isSeries = item.type === 'series' || Boolean(item.link?.includes('/series/'));
     navigation.navigate('MovieDetail', {
-      movie: hdplayItemToNavMovie(item),
+      movie: {
+        ...navMovie,
+        mediaType: isSeries ? 'tv' : 'movie',
+        genre: isSeries ? 'TV Series' : navMovie.genre || 'Movie',
+      },
     });
   };
 
@@ -252,6 +325,35 @@ const SearchScreen = () => {
           </BlurView>
         </View>
       </View>
+
+      {/* Simple 3-Section Search Tabs: Movies / TV Shows / Anime */}
+      {query.trim().length > 0 && (
+        <View style={styles.searchTabsRow}>
+          {([
+            { id: 'movies', label: t('movies'), count: movieResults.length + hdResults.filter((h) => h.type !== 'series' && !h.link?.includes('/series/')).length },
+            { id: 'tv', label: t('tvShows'), count: tvResults.length + hdResults.filter((h) => h.type === 'series' || h.link?.includes('/series/')).length },
+            { id: 'anime', label: t('anime'), count: animeResults.length },
+          ] as const).map((tab) => {
+            const active = searchTab === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                style={[styles.searchTabBtn, active && styles.searchTabBtnActive]}
+                onPress={() => {
+                  triggerSelection();
+                  setSearchTab(tab.id);
+                }}
+                activeOpacity={0.8}
+              >
+                <ThemeText style={[styles.searchTabText, active && styles.searchTabTextActive]}>
+                  {tab.label}
+                  {tab.count > 0 ? ` (${tab.count})` : ''}
+                </ThemeText>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
 
       <ScrollView 
         showsVerticalScrollIndicator={false} 
@@ -404,8 +506,10 @@ const SearchScreen = () => {
                 <View style={styles.emptyIconCircle}>
                    <SearchIcon size={50} color="rgba(255,255,255,0.1)" />
                 </View>
-                <ThemeText style={styles.emptyTitle}>{t('noResults')}</ThemeText>
-                <ThemeText style={styles.emptySub}>{t('noResultsSub')}</ThemeText>
+                <ThemeText style={styles.emptyTitle}>Not found</ThemeText>
+                <ThemeText style={styles.emptySub}>
+                  No results found for "{query.trim()}". Try another title.
+                </ThemeText>
                 
                 <TouchableOpacity style={styles.clearSearchBtn} onPress={() => setQuery('')}>
                    <ThemeText style={styles.clearSearchBtnText}>{t('clearSearch')}</ThemeText>
@@ -442,13 +546,21 @@ const SearchScreen = () => {
                   </View>
                 )}
 
-                {/* Streamable Movie Results */}
-                {hdResults.length > 0 && (
+                {/* Streamable Movie/TV Results filtered by active tab */}
+                {(() => {
+                  const tabHd = hdResults.filter((it) => {
+                    const isSeries = it.type === 'series' || Boolean(it.link?.includes('/series/'));
+                    if (searchTab === 'movies') return !isSeries;
+                    if (searchTab === 'tv') return isSeries;
+                    return false;
+                  });
+                  if (tabHd.length === 0) return null;
+                  return (
                   <View style={styles.section}>
                     <View style={styles.sectionHeader}>
                       <ThemeText style={styles.sectionTitleSmall}>Now Streaming</ThemeText>
                     </View>
-                    {hdResults.slice(0, 8).map((item, index) => (
+                    {tabHd.slice(0, 8).map((item, index) => (
                       <TouchableOpacity
                         key={item.link || `${item.title}-${index}`}
                         style={styles.resultCard}
@@ -462,15 +574,15 @@ const SearchScreen = () => {
                           <ThemeText style={styles.resultTitle} numberOfLines={1}>{item.title}</ThemeText>
                           <View style={styles.resultMetaRow}>
                             <ThemeText style={[styles.resultMetaLabel, { color: Colors.primary }]}>
-                              Movie
+                              {item.type === 'series' || item.link?.includes('/series/') ? 'TV Show' : 'Movie'}
                             </ThemeText>
-                            {item.quality && (
+                            {Boolean(item.quality) && (
                               <>
                                 <ThemeText style={styles.resultMetaDot}>•</ThemeText>
                                 <ThemeText style={styles.resultMeta}>{item.quality}</ThemeText>
                               </>
                             )}
-                            {item.release_year && (
+                            {Boolean(item.release_year) && (
                               <>
                                 <ThemeText style={styles.resultMetaDot}>•</ThemeText>
                                 <ThemeText style={styles.resultMeta}>{item.release_year}</ThemeText>
@@ -487,10 +599,11 @@ const SearchScreen = () => {
                       </TouchableOpacity>
                     ))}
                   </View>
-                )}
+                  );
+                })()}
 
                 {/* Actors Section */}
-                {actorResults.length > 0 && (
+                {searchTab === 'movies' && actorResults.length > 0 && (
                   <View style={styles.section}>
                     <View style={styles.sectionHeader}>
                       <ThemeText style={styles.sectionTitleSmall}>{t('actorsPeople')}</ThemeText>
@@ -515,7 +628,7 @@ const SearchScreen = () => {
                 )}
 
                 {/* Movies Section */}
-                {movieResults.length > 0 && (
+                {searchTab === 'movies' && movieResults.length > 0 && (
                   <View style={[styles.section, { marginTop: actorResults.length > 0 ? 30 : 0 }]}>
                     <View style={styles.sectionHeader}>
                       <ThemeText style={styles.sectionTitleSmall}>{t('movies')}</ThemeText>
@@ -554,6 +667,94 @@ const SearchScreen = () => {
                     ))}
                   </View>
                 )}
+                {/* TV Shows Section */}
+                {searchTab === 'tv' && tvResults.length > 0 && (
+                  <View style={[styles.section, { marginTop: movieResults.length > 0 ? 22 : 0 }]}>
+                    <View style={styles.sectionHeader}>
+                      <ThemeText style={styles.sectionTitleSmall}>{t('tvShows')}</ThemeText>
+                    </View>
+                    {tvResults.map((item: any, index: number) => (
+                      <Animated.View
+                        key={`tv-${item.id}`}
+                        entering={FadeInDown.delay(index * 45)}
+                        layout={Layout.springify()}
+                      >
+                        <TouchableOpacity style={styles.resultCard} onPress={() => navigateToDetail(item)}>
+                          <Image
+                            source={{ uri: posterUrl(item.poster_path || item.backdrop_path) }}
+                            style={styles.resultPoster}
+                          />
+                          <View style={styles.resultInfo}>
+                            <ThemeText style={styles.resultTitle} numberOfLines={1}>{item.name || item.title}</ThemeText>
+                            <View style={styles.resultMetaRow}>
+                              <ThemeText style={[styles.resultMetaLabel, { color: '#32D74B' }]}>TV Show</ThemeText>
+                              <ThemeText style={styles.resultMetaDot}>•</ThemeText>
+                              <ThemeText style={styles.resultMeta}>
+                                {`${releaseYear(item.first_air_date || item.release_date)}  •  ⭐ ${formatRating(item.vote_average)}`}
+                              </ThemeText>
+                            </View>
+                            <ThemeText style={styles.resultOverview} numberOfLines={2}>
+                              {item.overview}
+                            </ThemeText>
+                          </View>
+                          <View style={styles.playIconCircle}>
+                            <ChevronRight color="#FFF" size={20} />
+                          </View>
+                        </TouchableOpacity>
+                      </Animated.View>
+                    ))}
+                  </View>
+                )}
+
+                {/* Anime Section */}
+                {searchTab === 'anime' && animeResults.length > 0 && (
+                  <View style={[styles.section, { marginTop: movieResults.length > 0 || tvResults.length > 0 ? 22 : 0 }]}>
+                    <View style={styles.sectionHeader}>
+                      <ThemeText style={styles.sectionTitleSmall}>{t('anime')}</ThemeText>
+                    </View>
+                    {animeResults.map((item, index) => (
+                      <Animated.View
+                        key={`anime-${item.id}`}
+                        entering={FadeInDown.delay(index * 45)}
+                        layout={Layout.springify()}
+                      >
+                        <TouchableOpacity style={styles.resultCard} onPress={() => navigateToDetail(item)}>
+                          <Image
+                            source={{ uri: posterUrl(item.poster_path || item.backdrop_path) }}
+                            style={styles.resultPoster}
+                          />
+                          <View style={styles.resultInfo}>
+                            <ThemeText style={styles.resultTitle} numberOfLines={1}>{item.title}</ThemeText>
+                            <View style={styles.resultMetaRow}>
+                              <ThemeText style={[styles.resultMetaLabel, { color: '#FF375F' }]}>Anime</ThemeText>
+                              <ThemeText style={styles.resultMetaDot}>•</ThemeText>
+                              <ThemeText style={styles.resultMeta}>
+                                {`${releaseYear(item.release_date)}  •  ⭐ ${formatRating(item.vote_average)}`}
+                              </ThemeText>
+                            </View>
+                            <ThemeText style={styles.resultOverview} numberOfLines={2}>
+                              {item.overview}
+                            </ThemeText>
+                          </View>
+                          <View style={styles.playIconCircle}>
+                            <ChevronRight color="#FFF" size={20} />
+                          </View>
+                        </TouchableOpacity>
+                      </Animated.View>
+                    ))}
+                  </View>
+                )}
+                {/* Empty message when active tab has no hits */}
+                {((searchTab === 'movies' && movieResults.length === 0 && hdResults.filter((h) => h.type !== 'series' && !h.link?.includes('/series/')).length === 0 && !imdbLookupMovie) ||
+                  (searchTab === 'tv' && tvResults.length === 0 && hdResults.filter((h) => h.type === 'series' || h.link?.includes('/series/')).length === 0 && !imdbLookupMovie) ||
+                  (searchTab === 'anime' && animeResults.length === 0 && !animeLoading)) && (
+                  <View style={styles.emptyContainer}>
+                    <ThemeText style={styles.emptyTitle}>Not found</ThemeText>
+                    <ThemeText style={styles.emptySub}>
+                      No {searchTab === 'movies' ? 'movies' : searchTab === 'tv' ? 'TV shows' : 'anime'} found for "{query.trim()}".
+                    </ThemeText>
+                  </View>
+                )}
               </View>
             )}
           </View>
@@ -565,6 +766,30 @@ const SearchScreen = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000000' },
+  searchTabsRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 20,
+    gap: 24,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: '#000000',
+  },
+  searchTabBtn: {
+    paddingVertical: 10,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  searchTabBtnActive: {
+    borderBottomColor: Colors.primary,
+  },
+  searchTabText: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  searchTabTextActive: {
+    color: '#FFFFFF',
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -50,6 +50,7 @@ import {
   getSavedFavorites,
   saveFavorites,
   getWebStreamUrl,
+  resolveFreshStreamUrl,
 } from '../services/livetv';
 import { safeGoBack } from '../utils/navigation';
 import { triggerLight, triggerSelection } from '../utils/haptics';
@@ -292,7 +293,32 @@ const LiveTvPlayerScreen = () => {
       ? [activeChannel.url]
       : [];
   const activeVariant = activeChannel?.streams?.[streamIdx];
-  const currentStreamUrl = activeVariant?.url || streams[streamIdx] || activeChannel?.url || '';
+  const [freshUrlOverride, setFreshUrlOverride] = useState<string | null>(null);
+  const metaRefreshAttemptedRef = useRef<Record<string, boolean>>({});
+  const rawStreamUrl =
+    freshUrlOverride || activeVariant?.url || streams[streamIdx] || activeChannel?.url || '';
+  const needsLazyResolve = /\.json(\?|$)|^stalker:/i.test(rawStreamUrl);
+  const currentStreamUrl = needsLazyResolve ? '' : rawStreamUrl;
+  const activeMetadataUrl = activeVariant?.metadataUrl || activeChannel?.metadataUrl;
+
+  // Lazy-resolve .json (Sony LIV) or stalker:// (MAC create_link) URLs before playback
+  useEffect(() => {
+    setFreshUrlOverride(null);
+    if (!needsLazyResolve || !activeMetadataUrl) return;
+    let cancelled = false;
+    resolveFreshStreamUrl(activeMetadataUrl).then((fresh) => {
+      if (!cancelled && fresh) {
+        setFreshUrlOverride(fresh);
+        setPlayerError(false);
+        setPlayerKey((k) => k + 1);
+      } else if (!cancelled) {
+        setPlayerError(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChannel?.id, streamIdx, needsLazyResolve, activeMetadataUrl]);
   const hasMultipleStreams = streams.length > 1;
   const activeIsMpd = Boolean(
     activeVariant?.isMpd ?? (/\.mpd(\?|$)/i.test(currentStreamUrl) || activeChannel?.isMpd)
@@ -334,12 +360,24 @@ const LiveTvPlayerScreen = () => {
     }
   };
 
-  const handleStreamError = useCallback(() => {
+  const handleStreamError = useCallback(async () => {
+    const metaKey = `${activeChannel?.id || ''}-${streamIdx}`;
+    if (activeMetadataUrl && !metaRefreshAttemptedRef.current[metaKey]) {
+      metaRefreshAttemptedRef.current[metaKey] = true;
+      const fresh = await resolveFreshStreamUrl(activeMetadataUrl);
+      if (fresh && fresh !== currentStreamUrl) {
+        setFreshUrlOverride(fresh);
+        setPlayerError(false);
+        setPlayerKey((k) => k + 1);
+        return;
+      }
+    }
     if (streamIdx + 1 < streams.length) {
       const nextIdx = streamIdx + 1;
       setFallbackToast(
         `Stream ${streamIdx + 1} unavailable — switching to Stream ${nextIdx + 1}/${streams.length}...`
       );
+      setFreshUrlOverride(null);
       setStreamIdx(nextIdx);
       setPlayerError(false);
       setPlayerKey((k) => k + 1);
@@ -347,10 +385,12 @@ const LiveTvPlayerScreen = () => {
       setFallbackToast('');
       setPlayerError(true);
     }
-  }, [streamIdx, streams.length]);
+  }, [activeChannel?.id, activeMetadataUrl, currentStreamUrl, streamIdx, streams.length]);
 
   const handleRetry = () => {
     triggerLight();
+    metaRefreshAttemptedRef.current = {};
+    setFreshUrlOverride(null);
     setPaused(false);
     setPlayerError(false);
     setPlayerKey((k) => k + 1);
@@ -370,6 +410,7 @@ const LiveTvPlayerScreen = () => {
     triggerLight();
     const nextIdx = (streamIdx + 1) % streams.length;
     setFallbackToast(`Stream ${nextIdx + 1}/${streams.length}`);
+    setFreshUrlOverride(null);
     setStreamIdx(nextIdx);
     setPaused(false);
     setPlayerError(false);
@@ -378,6 +419,8 @@ const LiveTvPlayerScreen = () => {
 
   const selectChannel = (ch: LiveChannel) => {
     triggerLight();
+    metaRefreshAttemptedRef.current = {};
+    setFreshUrlOverride(null);
     setActiveChannel(ch);
     setStreamIdx(0);
     setPaused(false);
@@ -452,7 +495,10 @@ const LiveTvPlayerScreen = () => {
         {...panResponder.panHandlers}
       >
         {currentStreamUrl ? (
-          Platform.OS === 'web' && !activeIsMpd && engine === 'auto' ? (
+          Platform.OS === 'web' &&
+          !activeIsMpd &&
+          engine === 'auto' &&
+          !/extension=ts|\.ts(\?|$)/i.test(currentStreamUrl) ? (
             <HlsPlayer
               key={`${activeChannel.id}-${streamIdx}-${playerKey}`}
               src={getWebStreamUrl(currentStreamUrl)}

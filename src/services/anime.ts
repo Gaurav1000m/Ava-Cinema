@@ -196,6 +196,90 @@ export async function getAnimeHomeBundle(): Promise<{
   return inflightBundlePromise;
 }
 
+export async function searchAnime(query: string, perPage = 12): Promise<AnimeCatalogItem[]> {
+  const clean = query.trim();
+  if (clean.length < 2) return [];
+  const qLower = clean.toLowerCase();
+
+  const scoreTitle = (title: string): number => {
+    const t = (title || '').toLowerCase().trim();
+    if (t === qLower) return 100;
+    if (t.startsWith(qLower)) return 60;
+    if (t.includes(qLower)) return 30;
+    return 0;
+  };
+
+  const sortByRelevance = (items: AnimeCatalogItem[]) =>
+    items.sort((a, b) => {
+      const diff = scoreTitle(b.title) - scoreTitle(a.title);
+      if (diff !== 0) return diff;
+      return (b.vote_average || 0) - (a.vote_average || 0);
+    });
+
+  // Primary: AniList GraphQL
+  try {
+    const gql = `
+      query ($search: String, $perPage: Int) {
+        Page(page: 1, perPage: $perPage) {
+          media(search: $search, type: ANIME, sort: [SEARCH_MATCH, POPULARITY_DESC], isAdult: false) {
+            ${ANILIST_MEDIA_FIELDS}
+          }
+        }
+      }
+    `;
+    const res = await fetch(ANILIST_GRAPHQL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ query: gql, variables: { search: clean, perPage } }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const list = json?.data?.Page?.media;
+      if (Array.isArray(list) && list.length > 0) {
+        const normalized = list
+          .map(normalizeAniListMedia)
+          .filter((x: AnimeCatalogItem | null): x is AnimeCatalogItem => Boolean(x));
+        if (normalized.length > 0) return sortByRelevance(normalized);
+      }
+    }
+  } catch {
+    // Fall through to Jikan (MyAnimeList) fallback
+  }
+
+  // Fallback: Jikan (MyAnimeList) API
+  try {
+    const jRes = await fetch(
+      `${JIKAN_BASE_URL}/anime?q=${encodeURIComponent(clean)}&limit=${perPage}&sfw=true`
+    );
+    if (!jRes.ok) return [];
+    const jJson = await jRes.json();
+    const data = Array.isArray(jJson?.data) ? jJson.data : [];
+    const mapped: AnimeCatalogItem[] = data
+      .filter((a: any) => a?.mal_id && (a?.title_english || a?.title))
+      .map((a: any) => ({
+        id: `mal-${a.mal_id}`,
+        anilistId: null,
+        malId: a.mal_id,
+        title: String(a.title_english || a.title).trim(),
+        overview: String(a.synopsis || '').trim(),
+        poster_path: a.images?.jpg?.large_image_url || a.images?.jpg?.image_url || null,
+        backdrop_path: a.images?.jpg?.large_image_url || a.images?.jpg?.image_url || null,
+        vote_average: typeof a.score === 'number' ? a.score : 0,
+        release_date: a.year ? `${a.year}-01-01` : '',
+        media_type: 'anime' as const,
+        isAniListOnly: true,
+        episodes: typeof a.episodes === 'number' ? a.episodes : null,
+        format: a.type ? String(a.type).toUpperCase() : null,
+        genres: Array.isArray(a.genres)
+          ? a.genres.map((g: any) => ({ id: g.mal_id || 0, name: String(g.name || '') }))
+          : [],
+      }));
+    return sortByRelevance(mapped);
+  } catch {
+    return [];
+  }
+}
+
 export async function getTrendingAniList(page = 1, perPage = 16): Promise<{ results: AnimeCatalogItem[] }> {
   const query = `
     query ($page: Int, $perPage: Int) {

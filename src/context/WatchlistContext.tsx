@@ -83,9 +83,34 @@ export const WatchlistProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [watchedIds, setWatchedIds] = useState<number[]>([]);
 
   const saveData = async (key: string, data: any) => {
+    const safeData =
+      key === STORAGE_KEYS.HISTORY && Array.isArray(data)
+        ? data.slice(0, 30)
+        : data;
     try {
-      await AsyncStorage.setItem(key, JSON.stringify(data));
-    } catch (error) {
+      await AsyncStorage.setItem(key, JSON.stringify(safeData));
+    } catch (error: any) {
+      const msg = String(error?.message || error || '');
+      if (/SQLITE_FULL|database or disk is full/i.test(msg)) {
+        try {
+          // Free bulky Live TV disk caches and retry once with compact payload
+          await AsyncStorage.multiRemove([
+            'ava_live_remote_cache_v1',
+            'ava_live_remote_cache_v2',
+            'ava_live_remote_cache_v3',
+            'ava_live_remote_cache_v4',
+          ]);
+          const trimmed =
+            Array.isArray(safeData) && key === STORAGE_KEYS.HISTORY
+              ? safeData.slice(0, 15)
+              : safeData;
+          await AsyncStorage.setItem(key, JSON.stringify(trimmed));
+          return;
+        } catch {
+          // Still full — fail silently instead of throwing red-box errors
+          return;
+        }
+      }
       console.error(`Failed to save ${key}:`, error);
     }
   };
