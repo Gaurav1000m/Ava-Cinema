@@ -301,85 +301,6 @@ const WatchMovieScreen = () => {
   const galleryImages = images?.backdrops?.slice(0, 12) ?? [];
   const movieLogoUrl = pickMovieLogoUrl(images);
 
-  // Advanced Ad-Blocking & Anti-Redirect Script
-  const injectedJS = `
-    (function() {
-      // Skip for 111movies as it has aggressive anti-adblock
-      if (window.location && window.location.href && window.location.href.includes('111movies')) return;
-
-      // 1. Block Popups, Pop-unders & New-Tab Redirects
-      window.open = function() { return null; };
-      window.alert = function() { return null; };
-      window.confirm = function() { return false; };
-      window.prompt = function() { return null; };
-
-      // 2. Neutralize <a target="_blank"> click-hijack redirects
-      document.addEventListener('click', function(e) {
-        var anchor = e.target && e.target.closest ? e.target.closest('a') : null;
-        if (!anchor) return;
-        var href = (anchor.getAttribute('href') || '').toLowerCase();
-        var target = (anchor.getAttribute('target') || '').toLowerCase();
-        if (target === '_blank' || href.startsWith('intent:') || href.startsWith('market:') || /ad|promo|bet|casino|1xbet|click|track|pop/i.test(href)) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
-          return false;
-        }
-      }, true);
-
-      // Prevent top-level navigation redirects
-      try {
-        window.onbeforeunload = null;
-        Object.defineProperty(window, 'onbeforeunload', {
-          configurable: false,
-          writeable: false,
-          value: function() { return null; }
-        });
-      } catch (err) {}
-
-      // 3. Block dynamically injected ad scripts (e.g. inside Nxsha / third-party embeds)
-      const adScriptRegex = /adsterra|propeller|monetag|popads|popcash|onclicka|tsyndicate|realsrv|acscdn|highperformanceformat|effectivegatecpm|topcreativeformat|doubleclick|googlesyndication|mgid|exoclick|juicyads/i;
-      const origCreateElement = document.createElement.bind(document);
-      document.createElement = function(tagName) {
-        const el = origCreateElement(tagName);
-        if (String(tagName).toLowerCase() === 'script') {
-          const origSetAttr = el.setAttribute.bind(el);
-          el.setAttribute = function(k, v) {
-            if (k === 'src' && adScriptRegex.test(String(v))) return;
-            return origSetAttr(k, v);
-          };
-          try {
-            Object.defineProperty(el, 'src', {
-              set: function(v) {
-                if (!adScriptRegex.test(String(v))) origSetAttr('src', v);
-              },
-              get: function() { return el.getAttribute('src') || ''; }
-            });
-          } catch (e) {}
-        }
-        return el;
-      };
-
-      // 4. Lightweight CSS + MutationObserver Ad & Click-Overlay Removal
-      const adSelectors = '.ad-container,.adsbygoogle,.overlay-ad,#over_container,.popunder,.popup,#vrt-ads,.mgid-ads,.ad-box,[id*="ad_overlay"],[class*="ad-overlay"],[class*="pop-overlay"]';
-      const styleEl = document.createElement('style');
-      styleEl.textContent = adSelectors + '{display:none!important;pointer-events:none!important;visibility:hidden!important;}';
-      (document.head || document.documentElement).appendChild(styleEl);
-
-      const cleanDOM = () => {
-        document.querySelectorAll(adSelectors).forEach(el => el.remove());
-        document.querySelectorAll('iframe').forEach(frame => {
-          var src = frame.getAttribute('src') || '';
-          if (adScriptRegex.test(src)) frame.remove();
-        });
-      };
-
-      cleanDOM();
-      setInterval(cleanDOM, 1800);
-    })();
-    true;
-  `;
-
   const title       = detail?.title ?? hdplayStream?.title ?? route.params?.movie?.title ?? 'Streaming';
   const synopsis    = detail?.overview ?? hdplayStream?.metadata?.synopsis ?? '';
   const genres      = detail?.genres?.map((g: any) => g.name) ?? hdplayStream?.metadata?.genres ?? [];
@@ -690,8 +611,6 @@ const WatchMovieScreen = () => {
                     cacheMode="LOAD_DEFAULT"
                     thirdPartyCookiesEnabled={true}
                     setSupportMultipleWindows={false}
-                    injectedJavaScriptBeforeContentLoaded={injectedJS}
-                    injectedJavaScript={injectedJS}
                     originWhitelist={['*']}
                     userAgent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                     onLoadStart={() => setIsReady(false)}
@@ -709,7 +628,7 @@ const WatchMovieScreen = () => {
                         return true;
                       }
 
-                      // Block external app / store / scheme redirects
+                      // Block external app / store / scheme redirects only (no ad-blocker script/domain blocking)
                       if (
                         url.startsWith('intent://') ||
                         url.startsWith('market://') ||
@@ -718,21 +637,6 @@ const WatchMovieScreen = () => {
                         url.startsWith('tel:') ||
                         url.startsWith('sms:')
                       ) {
-                        return false;
-                      }
-
-                      const adDomains = [
-                        'doubleclick.net', 'googlesyndication.com', 'googletagmanager.com',
-                        'google-analytics.com', 'connect.facebook.net', 'mc.yandex.ru',
-                        'popads.net', 'popcash.net', 'adnxs.com', 'mobicow.com', 'adsterra',
-                        'propellerads', 'hilltopads', 'monetag', 'exoclick', 'juicyads',
-                        'adcash', 'admaven', 'onclicka', 'tsyndicate', 'realsrv', 'acscdn',
-                        'highperformanceformat', 'effectivegatecpm', 'topcreativeformat',
-                        'clickadilla', 'trafficjunky', 'mgid.com', 'taboola.com', 'outbrain.com',
-                        'betting', 'casino', '1xbet', 'melbet', 'stake.com', 'tracking',
-                        'propeller', 'ad-system', 'fast-ads', 'analytics', 'shorturl', 'bit.ly',
-                      ];
-                      if (adDomains.some((domain) => url.includes(domain))) {
                         return false;
                       }
 
