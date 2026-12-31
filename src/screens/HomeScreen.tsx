@@ -481,7 +481,7 @@ const HomeScreen = () => {
 
             <View style={styles.headerIcons}>
               <TouchableOpacity
-                style={styles.iconButton}
+                style={styles.telegramBareBtn}
                 activeOpacity={0.75}
                 onPress={() => {
                   triggerLight();
@@ -489,7 +489,7 @@ const HomeScreen = () => {
                 }}
                 accessibilityLabel="Join Telegram Channels"
               >
-                <TelegramIcon size={22} />
+                <TelegramIcon size={25} bare />
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.iconButton}
@@ -733,11 +733,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  telegramBareBtn: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+  },
   iconButton: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -819,13 +828,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.22)',
   },
   filterPillActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: 'rgba(0,122,255,0.78)',
+    borderColor: 'rgba(140,200,255,0.68)',
   },
   filterPillText: {
     color: 'rgba(255,255,255,0.85)',

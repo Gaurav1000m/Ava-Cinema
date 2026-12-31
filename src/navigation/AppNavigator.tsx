@@ -1,6 +1,8 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import TabNavigator from './TabNavigator';
+import SearchScreen from '../screens/SearchScreen';
+import LiveTvPlayerScreen from '../screens/LiveTvPlayerScreen';
 import SearchEmptyScreen from '../screens/SearchEmptyScreen';
 import MovieDetailScreen from '../screens/MovieDetailScreen';
 import ActorProfileScreen from '../screens/ActorProfileScreen';
@@ -29,6 +31,8 @@ const AppNavigator = () => {
       }}
     >
       <Stack.Screen name="MainTabs" component={TabNavigator} />
+      <Stack.Screen name="Search" component={SearchScreen} />
+      <Stack.Screen name="LiveTvPlayer" component={LiveTvPlayerScreen} />
       <Stack.Screen name="MovieDetail" component={MovieDetailScreen} />
       <Stack.Screen name="ActorProfile" component={ActorProfileScreen} />
       <Stack.Screen name="Trailer" component={TrailerScreen} />

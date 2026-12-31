@@ -7,26 +7,30 @@ import {
   Linking,
   Pressable,
 } from 'react-native';
-import { BlurView } from 'expo-blur';
-import { ExternalLink, X, Check } from 'lucide-react-native';
+import { ArrowUpRight, X, Check } from 'lucide-react-native';
 import Svg, { Path, Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import ThemeText from './ThemeText';
 import { triggerLight, triggerSuccess } from '../utils/haptics';
 
-export const TelegramIcon: React.FC<{ size?: number; color?: string }> = ({
+export const TelegramIcon: React.FC<{ size?: number; color?: string; bare?: boolean }> = ({
   size = 20,
+  bare = false,
 }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <Defs>
       <SvgLinearGradient id="tgOfficialGrad" x1="12" y1="0" x2="12" y2="24" gradientUnits="userSpaceOnUse">
-        <Stop offset="0%" stopColor="#2AABEE" />
-        <Stop offset="100%" stopColor="#229ED9" />
+        <Stop offset="0%" stopColor="#32B4F5" />
+        <Stop offset="100%" stopColor="#1B92D1" />
       </SvgLinearGradient>
     </Defs>
-    <Circle cx="12" cy="12" r="12" fill="url(#tgOfficialGrad)" />
+    {!bare && <Circle cx="12" cy="12" r="12" fill="url(#tgOfficialGrad)" />}
     <Path
-      d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"
-      fill="#FFFFFF"
+      d={
+        bare
+          ? 'M9.2 19.8l.36-5.2L19.1 5.98c.42-.38-.09-.56-.64-.23L6.68 13.18 1.6 11.58c-1.09-.31-1.1-1.07.25-1.61L21.6 2.34c.9-.41 1.77.22 1.42 1.6l-3.36 15.84c-.23 1.12-.91 1.4-1.85.88L12.7 16.9l-2.46 2.38c-.28.28-.52.52-1.04.52z'
+          : 'M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z'
+      }
+      fill={bare ? 'url(#tgOfficialGrad)' : '#FFFFFF'}
     />
   </Svg>
 );
@@ -78,9 +82,9 @@ const TelegramJoinModal: React.FC<TelegramJoinModalProps> = ({
         />
 
         <View style={styles.cardWrap}>
-          <BlurView intensity={80} tint="dark" style={styles.card}>
+          <View style={styles.card}>
             <TouchableOpacity
-              style={styles.closeCircle}
+              style={styles.closeBtn}
               onPress={() => {
                 triggerLight();
                 onClose(dontShowAgain);
@@ -88,40 +92,38 @@ const TelegramJoinModal: React.FC<TelegramJoinModalProps> = ({
               activeOpacity={0.8}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
-              <X color="rgba(255,255,255,0.78)" size={17} />
+              <X color="rgba(255,255,255,0.85)" size={16} />
             </TouchableOpacity>
 
-            <View style={styles.iconCircle}>
-              <TelegramIcon size={56} />
-            </View>
-
-            <View style={styles.badge}>
-              <ThemeText style={styles.badgeText}>TELEGRAM CHANNELS</ThemeText>
+            <View style={styles.heroIconWrap}>
+              <TelegramIcon size={46} bare />
             </View>
 
             <ThemeText style={styles.title}>Join Our Telegram</ThemeText>
             <ThemeText style={styles.subtitle}>
-              Join the group for latest content or updates
+              Get latest movie updates and Live TV links.
             </ThemeText>
 
             <View style={styles.channelsList}>
               {TELEGRAM_CHANNELS.map((channel) => (
                 <TouchableOpacity
                   key={channel.id}
-                  style={styles.channelBtn}
+                  style={styles.channelCard}
                   onPress={() => handleOpenChannel(channel.url)}
-                  activeOpacity={0.85}
+                  activeOpacity={0.82}
                 >
-                  <View style={styles.channelIconBadge}>
-                    <TelegramIcon size={34} />
-                  </View>
+                  <TelegramIcon size={26} bare />
                   <View style={styles.channelInfo}>
-                    <ThemeText style={styles.channelTitle}>{channel.title}</ThemeText>
-                    <ThemeText style={styles.channelHandle}>{channel.handle}</ThemeText>
+                    <ThemeText style={styles.channelTitle} numberOfLines={1}>
+                      {channel.title}
+                    </ThemeText>
+                    <ThemeText style={styles.channelHandle} numberOfLines={1}>
+                      {channel.handle}
+                    </ThemeText>
                   </View>
-                  <View style={styles.joinPill}>
-                    <ThemeText style={styles.joinPillText}>Join</ThemeText>
-                    <ExternalLink color="#FFFFFF" size={12} />
+                  <View style={styles.joinBtn}>
+                    <ThemeText style={styles.joinBtnText}>Join</ThemeText>
+                    <ArrowUpRight color="#FFFFFF" size={13} strokeWidth={2.4} />
                   </View>
                 </TouchableOpacity>
               ))}
@@ -136,22 +138,11 @@ const TelegramJoinModal: React.FC<TelegramJoinModalProps> = ({
               activeOpacity={0.8}
             >
               <View style={[styles.checkbox, dontShowAgain && styles.checkboxChecked]}>
-                {dontShowAgain && <Check color="#FFFFFF" size={12} />}
+                {dontShowAgain && <Check color="#FFFFFF" size={11} strokeWidth={3} />}
               </View>
               <ThemeText style={styles.dontShowText}>Don't show this again</ThemeText>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.laterBtn}
-              onPress={() => {
-                triggerLight();
-                onClose(dontShowAgain);
-              }}
-              activeOpacity={0.8}
-            >
-              <ThemeText style={styles.laterBtnText}>Maybe Later</ThemeText>
-            </TouchableOpacity>
-          </BlurView>
+          </View>
         </View>
       </View>
     </Modal>
@@ -161,107 +152,73 @@ const TelegramJoinModal: React.FC<TelegramJoinModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.78)',
+    backgroundColor: 'rgba(0,0,0,0.82)',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 22,
   },
   cardWrap: {
     width: '100%',
-    maxWidth: 365,
-    borderRadius: 28,
+    maxWidth: 360,
+    borderRadius: 24,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#26262B',
+    backgroundColor: '#0B0B0D',
   },
   card: {
-    width: '100%',
-    borderRadius: 28,
-    padding: 22,
+    paddingHorizontal: 20,
     paddingTop: 26,
+    paddingBottom: 22,
+    backgroundColor: '#0B0B0D',
     alignItems: 'center',
-    backgroundColor: 'rgba(15, 18, 26, 0.94)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
-    overflow: 'hidden',
   },
-  closeCircle: {
+  closeBtn: {
     position: 'absolute',
     top: 14,
     right: 14,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#1A1A1E',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    justifyContent: 'center',
+    borderColor: '#2A2A30',
     alignItems: 'center',
-    zIndex: 10,
+    justifyContent: 'center',
+    zIndex: 5,
   },
-  iconCircle: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: '#229ED9',
-    borderWidth: 2,
-    borderColor: 'rgba(56, 189, 248, 0.55)',
-    justifyContent: 'center',
-    alignItems: 'center',
+  heroIconWrap: {
     marginBottom: 12,
-  },
-  badge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.28)',
-    marginBottom: 10,
-  },
-  badgeText: {
-    color: '#38BDF8',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.9,
   },
   title: {
     color: '#FFFFFF',
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '800',
+    letterSpacing: -0.3,
     textAlign: 'center',
-    marginBottom: 6,
   },
   subtitle: {
-    color: 'rgba(255,255,255,0.72)',
+    color: 'rgba(235,235,245,0.68)',
     fontSize: 13,
-    lineHeight: 19,
     textAlign: 'center',
+    marginTop: 5,
     marginBottom: 18,
-    paddingHorizontal: 6,
   },
   channelsList: {
     width: '100%',
     gap: 10,
     marginBottom: 16,
   },
-  channelBtn: {
+  channelCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: '#141418',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
-    borderRadius: 999,
-    paddingVertical: 10,
-    paddingLeft: 12,
-    paddingRight: 10,
-    gap: 10,
-  },
-  channelIconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#229ED9',
-    justifyContent: 'center',
-    alignItems: 'center',
+    borderColor: '#26262C',
   },
   channelInfo: {
     flex: 1,
@@ -272,63 +229,47 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   channelHandle: {
-    color: '#38BDF8',
+    color: 'rgba(235,235,245,0.58)',
     fontSize: 12,
-    fontWeight: '600',
     marginTop: 1,
   },
-  joinPill: {
+  joinBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#007AFF',
+    gap: 3,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: 999,
+    backgroundColor: '#229ED9',
   },
-  joinPillText: {
+  joinBtnText: {
     color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   dontShowRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 14,
   },
   checkbox: {
-    width: 18,
-    height: 18,
-    borderRadius: 6,
+    width: 17,
+    height: 17,
+    borderRadius: 5,
     borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.35)',
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.06)',
   },
   checkboxChecked: {
-    backgroundColor: '#007AFF',
-    borderColor: '#007AFF',
+    backgroundColor: '#229ED9',
+    borderColor: '#7DD3FC',
   },
   dontShowText: {
-    color: 'rgba(255,255,255,0.65)',
+    color: 'rgba(235,235,245,0.7)',
     fontSize: 12,
-    fontWeight: '500',
-  },
-  laterBtn: {
-    width: '100%',
-    height: 44,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  laterBtnText: {
-    color: 'rgba(255,255,255,0.82)',
-    fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
   },
 });
 

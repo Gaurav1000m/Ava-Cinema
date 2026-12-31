@@ -2,10 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { 
   Home, 
-  Search, 
+  Tv, 
   Bookmark, 
   User, 
-  Calendar,
   Zap,
 } from 'lucide-react-native';
 import { View, StyleSheet, TouchableOpacity, Platform, Dimensions, Text, Keyboard } from 'react-native';
@@ -21,7 +20,7 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import HomeScreen from '../screens/HomeScreen';
-import SearchScreen from '../screens/SearchScreen';
+import LiveTvScreen from '../screens/LiveTvScreen';
 import LibraryScreen from '../screens/LibraryScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import NewReleasesScreen from '../screens/NewReleasesScreen';
@@ -43,9 +42,9 @@ const TabBarItem = ({ route, isFocused, onPress }: any) => {
   if (route.name === 'Home') {
     Icon = Home;
     label = 'Home';
-  } else if (route.name === 'Search') {
-    Icon = Search;
-    label = 'Explore';
+  } else if (route.name === 'LiveTV') {
+    Icon = Tv;
+    label = 'Live TV';
   } else if (route.name === 'Spotlight') {
     Icon = Zap;
     label = 'Spotlight';
@@ -76,6 +75,10 @@ const TabBarItem = ({ route, isFocused, onPress }: any) => {
       onPress={onPress}
       style={styles.tabButton}
       activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityState={{ selected: isFocused }}
+      accessibilityLabel={label}
+      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
     >
       <Animated.View style={[styles.tabItemContent, rIconStyle]}>
         <Icon 
@@ -128,14 +131,23 @@ const CustomTabBar = ({ state, descriptors, navigation }: any) => {
               {state.routes.map((route: any, index: number) => {
                 const isFocused = state.index === index;
                 const onPress = () => {
-                  if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  navigation.navigate(route.name);
+                  if (Platform.OS !== 'web') {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  }
+                  const event = navigation.emit({
+                    type: 'tabPress',
+                    target: route.key,
+                    canPreventDefault: true,
+                  });
+                  if (!isFocused && !event.defaultPrevented) {
+                    navigation.navigate(route.name, route.params);
+                  }
                 };
 
                 return (
                   <TabBarItem
-                    key={index}
-                    route={{...route, index}}
+                    key={route.key}
+                    route={{ ...route, index }}
                     isFocused={isFocused}
                     onPress={onPress}
                   />
@@ -154,10 +166,15 @@ const TabNavigator = () => {
     <Tab.Navigator
       id="TabNavigator"
       tabBar={props => <CustomTabBar {...props} />}
-      screenOptions={{ headerShown: false, tabBarHideOnKeyboard: true }}
+      screenOptions={{
+        headerShown: false,
+        tabBarHideOnKeyboard: true,
+        lazy: true,
+        freezeOnBlur: true,
+      }}
     >
       <Tab.Screen name="Home"      component={HomeScreen} />
-      <Tab.Screen name="Search"    component={SearchScreen} />
+      <Tab.Screen name="LiveTV"    component={LiveTvScreen} />
       <Tab.Screen name="Spotlight"  component={NewReleasesScreen} />
       <Tab.Screen name="Library"   component={LibraryScreen} />
       <Tab.Screen name="Profile"   component={ProfileScreen} />

@@ -21,6 +21,11 @@ export type MovieNavPayload = {
 
 export type RootStackParamList = {
   MainTabs: undefined;
+  LiveTV: undefined;
+  LiveTvPlayer: {
+    channel: any;
+    channels?: any[];
+  };
   SearchEmpty: undefined;
   MovieDetail: {
     movie: MovieNavPayload;
