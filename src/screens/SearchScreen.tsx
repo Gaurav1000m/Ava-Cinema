@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { safeStorageSet } from '../utils/cache';
 import { triggerLight, triggerSelection, triggerSuccess } from '../utils/haptics';
 import ThemeText from '../components/ThemeText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -193,9 +194,12 @@ const SearchScreen = () => {
 
   const saveHistory = async (history: string[]) => {
     try {
-      await AsyncStorage.setItem('nexus_search_history', JSON.stringify(history));
-    } catch (e) {
-      console.error('Failed to save search history', e);
+      const trimmed = history.slice(0, 25);
+      await safeStorageSet('nexus_search_history', JSON.stringify(trimmed), {
+        isCache: false,
+      });
+    } catch {
+      // Never throw red-box errors on storage pressure
     }
   };
 

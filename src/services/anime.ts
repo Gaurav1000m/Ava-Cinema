@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { safeStorageSet } from '../utils/cache';
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
 const JIKAN_BASE_URL = 'https://api.jikan.moe/v4';
@@ -167,7 +168,10 @@ export async function getAnimeHomeBundle(): Promise<{
 
     if (bundle.trendingAniList.results.length > 0) {
       memoryBundleCache = { ts: Date.now(), data: bundle };
-      AsyncStorage.setItem(ANIME_BUNDLE_CACHE_KEY, JSON.stringify(memoryBundleCache)).catch(() => {});
+      safeStorageSet(ANIME_BUNDLE_CACHE_KEY, JSON.stringify(memoryBundleCache), {
+        isCache: true,
+        maxChars: 220_000,
+      }).catch(() => {});
     }
     return bundle;
   };

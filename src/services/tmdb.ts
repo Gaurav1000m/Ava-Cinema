@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { safeStorageSet } from '../utils/cache';
 import {
   TMDBMovie,
   TMDBMovieDetail,
@@ -60,6 +61,26 @@ const inflight = new Map<string, Promise<any>>();
 const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes L1
 const PERSISTENT_TTL = 30 * 60 * 1000; // 30 minutes L2
 const STORAGE_PREFIX = 'ava_tmdb_v1_';
+const MAX_DISK_CACHE_KEYS = 25;
+const MAX_DISK_ENTRY_CHARS = 120_000;
+const persistedTmdbKeys: string[] = [];
+
+const persistTmdbEntry = (storageKey: string, data: any) => {
+  try {
+    const serialized = JSON.stringify({ ts: Date.now(), data });
+    if (serialized.length > MAX_DISK_ENTRY_CHARS) return;
+    const existingIdx = persistedTmdbKeys.indexOf(storageKey);
+    if (existingIdx !== -1) persistedTmdbKeys.splice(existingIdx, 1);
+    persistedTmdbKeys.push(storageKey);
+    while (persistedTmdbKeys.length > MAX_DISK_CACHE_KEYS) {
+      const oldest = persistedTmdbKeys.shift();
+      if (oldest) AsyncStorage.removeItem(oldest).catch(() => {});
+    }
+    safeStorageSet(storageKey, serialized, { isCache: true, maxChars: MAX_DISK_ENTRY_CHARS }).catch(() => {});
+  } catch {
+    // ignore serialization errors
+  }
+};
 
 export const getTmdbCacheStats = () => {
   let bytes = 0;
@@ -139,7 +160,7 @@ const get = async <T>(path: string, params: Record<string, string | number> = {}
             fetchNetworkJson<T>(url)
               .then((fresh) => {
                 cache.set(url, { data: fresh, expiry: Date.now() + CACHE_DURATION });
-                AsyncStorage.setItem(storageKey, JSON.stringify({ ts: Date.now(), data: fresh })).catch(() => {});
+                persistTmdbEntry(storageKey, fresh);
               })
               .catch(() => {});
           }
@@ -153,7 +174,7 @@ const get = async <T>(path: string, params: Record<string, string | number> = {}
     // 4. Network fetch with fallback & timeout
     const data = await fetchNetworkJson<T>(url);
     cache.set(url, { data, expiry: Date.now() + CACHE_DURATION });
-    AsyncStorage.setItem(storageKey, JSON.stringify({ ts: Date.now(), data })).catch(() => {});
+    persistTmdbEntry(storageKey, data);
     return data;
   })().finally(() => {
     inflight.delete(url);

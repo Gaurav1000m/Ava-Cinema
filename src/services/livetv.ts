@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { safeStorageSet } from '../utils/cache';
 import { Platform } from 'react-native';
 import {
   JIOTV_CHANNELS,
@@ -704,28 +705,38 @@ async function savePersistentRemoteCache(remoteChannels: LiveChannel[]): Promise
         others.push(c);
       }
     }
-    const selected = [...priority, ...others.slice(0, Math.max(0, 300 - priority.length))];
-    const compact = selected.map((c) => ({
-      id: c.id,
-      name: c.name,
-      logo: c.logo,
-      category: c.category,
-      country: c.country,
-      languages: c.languages,
-      source: c.source,
-      sourceName: c.sourceName,
-      url: c.url,
-      urls: (c.urls || [c.url]).slice(0, 3),
-      streamCount: Math.min(c.streamCount || 1, 3),
-      metadataUrl: c.metadataUrl || undefined,
-      isMpd: c.isMpd || undefined,
-      drm: c.drm || undefined,
-      clearKeys: c.clearKeys || undefined,
-    }));
-    await AsyncStorage.setItem(
-      REMOTE_CACHE_KEY,
-      JSON.stringify({ savedAt: Date.now(), remote: compact })
-    );
+    let limit = Math.max(0, 200 - priority.length);
+    let payload = '';
+    while (limit >= 0) {
+      const selected = [...priority, ...others.slice(0, limit)];
+      const compact = selected.map((c) => ({
+        id: c.id,
+        name: c.name,
+        logo: c.logo,
+        category: c.category,
+        country: c.country,
+        languages: c.languages,
+        source: c.source,
+        sourceName: c.sourceName,
+        url: c.url,
+        urls: (c.urls || [c.url]).slice(0, 3),
+        streamCount: Math.min(c.streamCount || 1, 3),
+        metadataUrl: c.metadataUrl || undefined,
+        isMpd: c.isMpd || undefined,
+        drm: c.drm || undefined,
+        clearKeys: c.clearKeys || undefined,
+      }));
+      payload = JSON.stringify({ savedAt: Date.now(), remote: compact });
+      if (payload.length <= 280_000 || limit === 0) break;
+      limit = Math.max(0, limit - 40);
+    }
+    const ok = await safeStorageSet(REMOTE_CACHE_KEY, payload, {
+      isCache: true,
+      maxChars: 300_000,
+    });
+    if (!ok) {
+      await AsyncStorage.removeItem(REMOTE_CACHE_KEY).catch(() => {});
+    }
   } catch {
     // If SQLite is still tight, remove cache so app features (history/watchlist) keep working
     await AsyncStorage.removeItem(REMOTE_CACHE_KEY).catch(() => {});
@@ -1782,7 +1793,7 @@ export async function getSavedCustomChannels(): Promise<LiveChannel[]> {
 
 export async function saveCustomChannels(list: LiveChannel[]): Promise<void> {
   try {
-    const compact = list.slice(0, 120).map((c) => ({
+    const compact = list.slice(0, 100).map((c) => ({
       id: c.id,
       name: c.name,
       logo: c.logo,
@@ -1799,7 +1810,10 @@ export async function saveCustomChannels(list: LiveChannel[]): Promise<void> {
       isMpd: c.isMpd || undefined,
       isCustom: true,
     }));
-    await AsyncStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(compact));
+    await safeStorageSet(CUSTOM_STORAGE_KEY, JSON.stringify(compact), {
+      isCache: true,
+      maxChars: 150_000,
+    });
   } catch {
     // ignore storage errors
   }
