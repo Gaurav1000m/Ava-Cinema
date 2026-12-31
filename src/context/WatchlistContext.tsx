@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { safeStorageSet, evictDisposableCaches } from '../utils/cache';
+import { safeStorageSet, evictDisposableCaches } from '../utils/safeStorage';
 
 export interface Movie {
   id: number;

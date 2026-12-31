@@ -12,7 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { safeStorageSet } from '../utils/cache';
+import { safeStorageSet } from '../utils/safeStorage';
 import { triggerLight, triggerSelection, triggerSuccess } from '../utils/haptics';
 import ThemeText from '../components/ThemeText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

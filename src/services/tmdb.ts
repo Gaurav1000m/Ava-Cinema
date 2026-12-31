@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { safeStorageSet } from '../utils/cache';
+import { safeStorageSet } from '../utils/safeStorage';
 import {
   TMDBMovie,
   TMDBMovieDetail,

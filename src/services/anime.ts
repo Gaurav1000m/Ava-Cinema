@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { safeStorageSet } from '../utils/cache';
+import { safeStorageSet } from '../utils/safeStorage';
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
 const JIKAN_BASE_URL = 'https://api.jikan.moe/v4';
